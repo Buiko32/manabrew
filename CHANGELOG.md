@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.97.2](https://github.com/witchesofthehill/manabrew/compare/v3.97.1...v3.97.2) (2026-11-29)
+
+### Fixes
+
+* target player prompts rendering ([#1314](https://github.com/witchesofthehill/manabrew/issues/1314)) ([0e2936f](https://github.com/witchesofthehill/manabrew/commit/0e2936f23433560c5f70b1e3d23df4c16820555d))
+
+## [3.97.1](https://github.com/witchesofthehill/manabrew/compare/v3.97.0...v3.97.1) (2026-11-28)
+
+### Fixes
+
+* buffer overflow ([#1310](https://github.com/witchesofthehill/manabrew/issues/1310)) ([009fa9f](https://github.com/witchesofthehill/manabrew/commit/009fa9fbf8ba9c2b05182c25c0fef5aa23b90e98))
+
+## [3.97.0](https://github.com/witchesofthehill/manabrew/compare/v3.96.5...v3.97.0) (2026-11-27)
+
+### Fixes
+
+* **ui:** unify escape dismissal and fullscreen handling ([#1142](https://github.com/witchesofthehill/manabrew/issues/1142)) ([874224d](https://github.com/witchesofthehill/manabrew/commit/874224d275642a892cd8757b08f772af4af43fd0))
+
 ## [3.96.5](https://github.com/witchesofthehill/manabrew/compare/v3.96.4...v3.96.5) (2026-11-26)
 
 ### Fixes
