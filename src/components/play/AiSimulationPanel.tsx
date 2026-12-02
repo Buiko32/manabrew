@@ -481,7 +481,7 @@ export function AiSimulationPanel({
 
               <section className="space-y-3">
                 <div>
-                  <h3 className="font-semibold">Most cast cards</h3>
+                  <h3 className="font-semibold">Most used cards</h3>
                   <p className="text-ui-meta text-muted-foreground">Card images are matched against the cards in each simulated deck</p>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2">
@@ -505,16 +505,72 @@ export function AiSimulationPanel({
                                 <div className="mt-1 line-clamp-2 min-h-8 text-ui-meta font-medium" title={card.identity.name}>
                                   {card.identity.name}
                                 </div>
-                                <div className="text-ui-meta font-bold tabular-nums text-sky-700 dark:text-sky-400">{count} casts</div>
+                                <div className="text-ui-meta font-bold tabular-nums text-sky-700 dark:text-sky-400">{count} uses</div>
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <p className="text-ui-meta text-muted-foreground">No cast cards could be matched in this sample.</p>
+                          <p className="text-ui-meta text-muted-foreground">No card uses were matched in this sample.</p>
                         )}
                       </article>
                     );
                   })}
+                </div>
+              </section>
+
+              <section className="space-y-3">
+                <div>
+                  <h3 className="font-semibold">Card win rate and lift</h3>
+                  <p className="text-ui-meta text-muted-foreground">
+                    Nonland cards count once per decided game if played at least once. Lift is measured against each deck’s decided-game baseline.
+                  </p>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {summary.decks.map((deck) => (
+                    <article key={deck.deckIndex} className="min-w-0 overflow-hidden rounded-xl border bg-card">
+                      <div className="border-b px-3 py-3 sm:px-4">
+                        <h4 className="font-semibold">{deck.name}</h4>
+                        <p className="mt-1 text-ui-meta text-muted-foreground">
+                          Deck baseline: {deck.wins} / {deck.decidedGames} decided games · {deck.decidedWinRate.toFixed(1)}%
+                        </p>
+                      </div>
+                      {deck.cardPerformance.length > 0 ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[440px] text-left text-sm">
+                            <thead className="bg-muted/60 text-ui-meta text-muted-foreground">
+                              <tr>
+                                <th className="px-3 py-2">Card</th>
+                                <th className="px-3 py-2 text-right">Wins / games</th>
+                                <th className="px-3 py-2 text-right">Win rate</th>
+                                <th className="px-3 py-2 text-right">Lift</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {deck.cardPerformance.map((card) => (
+                                <tr key={card.cardId} className="border-t">
+                                  <td className="max-w-[180px] truncate px-3 py-2 font-medium" title={card.name}>{card.name}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">{card.wins} / {card.gamesPlayed}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">{card.winRate.toFixed(1)}%</td>
+                                  <td className={[
+                                    "px-3 py-2 text-right font-semibold tabular-nums",
+                                    card.lift > 0 ? "text-emerald-700 dark:text-emerald-400" : "",
+                                    card.lift < 0 ? "text-rose-700 dark:text-rose-400" : "",
+                                    card.lift === 0 ? "text-muted-foreground" : "",
+                                  ].join(" ")}>
+                                    {card.lift > 0 ? "+" : ""}{card.lift.toFixed(1)} pp
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="px-3 py-4 text-ui-meta text-muted-foreground">
+                          No nonland card was played in a decided game.
+                        </p>
+                      )}
+                    </article>
+                  ))}
                 </div>
               </section>
 
@@ -590,3 +646,4 @@ export function AiSimulationPanel({
     </div>
   );
 }
+

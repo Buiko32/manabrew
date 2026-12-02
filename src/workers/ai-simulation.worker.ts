@@ -1,6 +1,10 @@
 import init, { WasmManabot } from "../wasm/wasm";
 import { createForgeEngine } from "@forge-wasm/forge.js";
 import { runJobsConcurrently } from "../game/aiSimulationBatch";
+import {
+  classifyCardPlayLabel,
+  summarizeCardPerformance,
+} from "../game/aiSimulationStats";
 import type { Deck } from "../protocol/deck";
 import type { Prompt, PromptOutput, StateUpdate } from "../protocol";
 import type {
@@ -44,6 +48,7 @@ function blankSeatStats(): AiSimulationSeatStats {
     promptTypes: {},
     actionLabels: {},
     cardUses: {},
+    spellUses: {},
   };
 }
 
@@ -79,6 +84,7 @@ function aggregate(
   const deckTotals = decks.map(() => ({
     games: 0,
     wins: 0,
+    decidedGames: 0,
     prompts: 0,
     casts: 0,
     landPlays: 0,
@@ -131,6 +137,10 @@ function aggregate(
 
     if (result.winnerDeckIndex !== null) {
       decidedGames += 1;
+      for (const seat of result.seats) {
+        const total = deckTotals[seat.deckIndex];
+        if (total) total.decidedGames += 1;
+      }
       const winner = deckTotals[result.winnerDeckIndex];
       if (winner) winner.wins += 1;
       if (result.winnerSeat !== null && seatWins[result.winnerSeat]) {
@@ -169,6 +179,11 @@ function aggregate(
         games: total.games,
         wins: total.wins,
         winRate: total.games ? Number(((total.wins / total.games) * 100).toFixed(1)) : 0,
+        decidedGames: total.decidedGames,
+        decidedWinRate: total.decidedGames
+          ? Number(((total.wins / total.decidedGames) * 100).toFixed(1))
+          : 0,
+        cardPerformance: summarizeCardPerformance(deckIndex, deck, results),
         average: {
           prompts: average("prompts"),
           casts: average("casts"),
@@ -278,11 +293,15 @@ async function playOneGame(
         const label = selected?.label ?? selected?.description;
         if (label) increment(stats.actionLabels, label);
         if (selected?.type === "cast") {
-          stats.casts += 1;
-          if ((selected.label ?? "").startsWith("Play ")) stats.landPlays += 1;
+          const playKind = classifyCardPlayLabel(selected.label);
+          if (playKind === "land") stats.landPlays += 1;
+          if (playKind === "spell") stats.casts += 1;
           const deckCard = findDeckCardByLabel(orderedDecks[index]!, selected.label);
           const cardKey = deckCard?.identity.id || deckCard?.identity.name;
-          if (cardKey) increment(stats.cardUses, cardKey);
+          if (cardKey) {
+            increment(stats.cardUses, cardKey);
+            if (playKind === "spell") increment(stats.spellUses, cardKey);
+          }
         } else {
           stats.abilities += 1;
         }
@@ -438,3 +457,4 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   }
   void runSimulation(event.data);
 };
+
