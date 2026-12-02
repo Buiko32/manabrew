@@ -370,8 +370,7 @@ export async function fetchCardsBySet(setCode: string): Promise<ScryfallCard[]> 
   return out;
 }
 
-const SCRYFALL_IMAGE_MAX_RETRIES = 3;
-const SCRYFALL_IMAGE_TIMEOUT_MS = 15_000;
+const SCRYFALL_IMAGE_TIMEOUT_MS = 8_000;
 
 async function fetchImageBlob(url: string, cache: RequestCache): Promise<string> {
   const installed = await cachedCardGlintAsset(url).catch(() => undefined);
@@ -407,33 +406,16 @@ function loadImageElement(
 }
 
 export async function fetchImageElement(url: string): Promise<HTMLImageElement> {
-  const onDesktop = getPlatformType() === "tauri";
-  if (onDesktop) {
+  if (getPlatformType() === "tauri") {
     const src = await loadScryfallImage(url);
     return loadImageElement(src, url, false);
   }
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= SCRYFALL_IMAGE_MAX_RETRIES; attempt += 1) {
-    try {
-      const objectUrl = await fetchImageBlob(url, "no-cache");
-      return await loadImageElement(objectUrl, url, true);
-    } catch (err) {
-      lastError = err;
-      console.error(`[scryfall-image] load failed`, {
-        url,
-        attempt: attempt + 1,
-        of: SCRYFALL_IMAGE_MAX_RETRIES + 1,
-        err,
-      });
-      if (attempt < SCRYFALL_IMAGE_MAX_RETRIES) {
-        await sleep(2 ** attempt * 400);
-      }
-    }
-  }
-  const reason = lastError instanceof Error ? lastError.message : String(lastError);
-  throw new Error(
-    `[scryfall-image] failed after ${SCRYFALL_IMAGE_MAX_RETRIES + 1} attempts: ${url} (${reason})`,
-  );
+  const objectUrl = await fetchImageBlob(url, "default").catch((error: unknown) => {
+    // A prior no-CORS display request can leave a cache entry that fails CORS.
+    if (error instanceof TypeError) return fetchImageBlob(url, "reload");
+    throw error;
+  });
+  return loadImageElement(objectUrl, url, true);
 }
 
 export function normalizeManaCode(value: string): ManaCode | null {

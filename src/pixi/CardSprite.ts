@@ -993,8 +993,12 @@ export class CardSprite extends Container {
       if (hidden) {
         texture = await loadCardBack();
       } else if (custom && style === "art") {
-        texture = await useScryfallStore.getState().getCardTexture(deckCard!, "art", faceIndex);
-        artwork = true;
+        const { getCardTexture } = useScryfallStore.getState();
+        texture = await getCardTexture(deckCard!, "art", faceIndex).catch(() => Texture.EMPTY);
+        artwork = texture !== Texture.EMPTY;
+        if (!artwork && !controller.signal.aborted) {
+          texture = await getCardTexture(deckCard!, "full", faceIndex);
+        }
       } else if (custom) {
         const raster = await renderCard({ card, deckCard, faceIndex }, controller.signal, { tier });
         try {
@@ -1024,12 +1028,13 @@ export class CardSprite extends Container {
         card.identity.name,
         error,
       );
-      texture = custom
-        ? await useScryfallStore
-            .getState()
-            .getCardTexture(deckCard!, "full", faceIndex)
-            .catch(() => Texture.EMPTY)
-        : Texture.EMPTY;
+      texture =
+        custom && style !== "art"
+          ? await useScryfallStore
+              .getState()
+              .getCardTexture(deckCard!, "full", faceIndex)
+              .catch(() => Texture.EMPTY)
+          : Texture.EMPTY;
     }
     if (this.destroyed || generation !== this.loadGeneration) {
       if (owned) texture.destroy(true);

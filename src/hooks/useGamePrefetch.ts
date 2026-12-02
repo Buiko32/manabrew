@@ -15,28 +15,11 @@ export type GamePrefetchMode = "visible" | "full";
 
 const GAME_LOADING_CAP_MS = 10_000;
 const LIBRARY_TOP_ARRIVAL_MS = 3_000;
+const DECK_IMAGE_CONCURRENCY = 6;
 
-function cardsToPrefetchImmediately(
-  view: ClientGameView,
-  gameDecks: Record<string, Deck>,
-): DeckCard[] {
-  const cards: DeckCard[] = [];
-  const visible = view.players
-    .flatMap((p) => [...p.hand, ...p.commandZone])
-    .filter((card) => !card.isFaceDown && card.identity.name !== "Hidden Card");
-  for (const gc of visible) {
-    const deck = gameDecks[gc.ownerId];
-    if (deck) cards.push(asDeckCard(deck, gc));
-  }
-  for (const deck of Object.values(gameDecks)) {
-    cards.push(...deck.cards.slice(0, 5));
-  }
-  return cards;
-}
 function cardsToPrefetchNext(view: ClientGameView, gameDecks: Record<string, Deck>): DeckCard[] {
   const cards: DeckCard[] = [];
   const visible = [
-    ...view.battlefield,
     ...view.players.flatMap((player) => [
       ...player.graveyard.slice(-4),
       ...player.exile.slice(-4),
@@ -50,30 +33,30 @@ function cardsToPrefetchNext(view: ClientGameView, gameDecks: Record<string, Dec
   return cards;
 }
 
-function scheduleIdle(work: () => void): () => void {
-  const idleWindow = window as Window & {
-    requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number;
-    cancelIdleCallback?: (handle: number) => void;
-  };
-  if (idleWindow.requestIdleCallback && idleWindow.cancelIdleCallback) {
-    const id = idleWindow.requestIdleCallback(work, { timeout: 3000 });
-    return () => idleWindow.cancelIdleCallback?.(id);
-  }
-  const id = globalThis.setTimeout(work, 800);
-  return () => globalThis.clearTimeout(id);
-}
-
-async function prefetchAllCards(visibleCards: DeckCard[], deckCards: DeckCard[]): Promise<void> {
-  const printedCards = [...visibleCards, ...deckCards];
+async function prefetchAllCards(
+  likelyCards: DeckCard[],
+  deckCards: DeckCard[],
+  signal: AbortSignal,
+  showProgress: boolean,
+): Promise<void> {
+  const printedCards = [...likelyCards, ...deckCards];
   const total = printedCards.length + deckCards.length;
   let loaded = 0;
-  useGameStore.setState({ cardPrefetchProgress: { loaded, total } });
+  const publishProgress = () => {
+    if (showProgress && !signal.aborted) {
+      useGameStore.setState({ cardPrefetchProgress: { loaded, total } });
+    }
+  };
+  publishProgress();
   const onSettled = () => {
     loaded += 1;
-    useGameStore.setState({ cardPrefetchProgress: { loaded, total } });
+    publishProgress();
   };
-  await prefetchCards(printedCards, "full", onSettled);
-  await prefetchCards(deckCards, "art", onSettled);
+  const artFirst = usePreferencesStore.getState().battlefieldCardStyle === "art";
+  const loadArt = () => prefetchCards(deckCards, "art", onSettled, DECK_IMAGE_CONCURRENCY, signal);
+  if (artFirst) await loadArt();
+  await prefetchCards(printedCards, "full", onSettled, DECK_IMAGE_CONCURRENCY, signal);
+  if (!artFirst) await loadArt();
 }
 
 async function renderOpeningCards(): Promise<void> {
@@ -117,69 +100,82 @@ function renderDeckPools(): Promise<void> {
   );
 }
 
-export function useGamePrefetch(
-  mode: GamePrefetchMode,
-  waitForCompleteDeck = false,
-): void {
-  const gameView = useGameStore((s) => s.gameView);
+export function useGamePrefetch(mode: GamePrefetchMode, waitForCompleteDeck = false): void {
+  const hasGameView = useGameStore((s) => s.gameView !== null);
   const isPrefetchingCards = useGameStore((s) => s.isPrefetchingCards);
   const startedRef = useRef(false);
   const loadingSinceRef = useRef(0);
+  const activePrefetchRef = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      activePrefetchRef.current?.abort();
+      startedRef.current = false;
+    },
+    [],
+  );
 
   useEffect(() => {
+    if (!hasGameView) {
+      activePrefetchRef.current?.abort();
+      startedRef.current = false;
+    }
     if (!isPrefetchingCards) {
       startedRef.current = false;
       loadingSinceRef.current = 0;
       return;
     }
     loadingSinceRef.current ||= performance.now();
+    const { gameView, gameDecks: decks } = useGameStore.getState();
     if (!gameView || startedRef.current) return;
     startedRef.current = true;
 
-    const decks = useGameStore.getState().gameDecks;
+    activePrefetchRef.current?.abort();
+    const controller = new AbortController();
+    activePrefetchRef.current = controller;
+    const { signal } = controller;
     const likelyCards = cardsToPrefetchNext(gameView, decks);
-    let cancelled = false;
-    let cancelIdle = () => {};
     const deckCards = Object.values(decks).flatMap(getDeckCardPool);
-    const visibleCards = cardsToPrefetchImmediately(gameView, decks);
+    const toVisibleDeckCards = (cards: ClientGameView["battlefield"]) =>
+      cards
+        .filter(
+          (card) => !card.isFaceDown && card.identity.name && card.identity.name !== "Hidden Card",
+        )
+        .map((card) => asGameDeckCard(decks, card));
+    const battlefieldCards = toVisibleDeckCards(gameView.battlefield);
+    const visibleCards = toVisibleDeckCards(
+      gameView.players.flatMap((player) => [...player.hand, ...player.commandZone]),
+    );
+    const artStyle = usePreferencesStore.getState().battlefieldCardStyle === "art";
     const waitForDeck =
       mode === "full" &&
       (waitForCompleteDeck || usePreferencesStore.getState().battlefieldCardStyle !== "frame");
+    const openingImages = Promise.all([
+      prefetchCards(visibleCards),
+      prefetchCards(battlefieldCards, artStyle ? "art" : "full"),
+    ]);
     const ready = Promise.all([
-      prefetchCards(visibleCards).then(renderOpeningCards),
-      waitForDeck ? prefetchAllCards(visibleCards, deckCards) : undefined,
+      openingImages.then(() => (signal.aborted ? undefined : renderOpeningCards())),
+      waitForDeck
+        ? openingImages.then(() => prefetchAllCards(likelyCards, deckCards, signal, true))
+        : undefined,
       renderOpeningHand(loadingSinceRef.current),
     ]).then(async () => {
       // AI Lab waits for every deck image and rendered card face before
       // revealing the spectator board.
-      if (waitForCompleteDeck) await renderDeckPools();
+      if (waitForCompleteDeck && !signal.aborted) await renderDeckPools();
     });
     const cap = new Promise<void>((resolve) => setTimeout(resolve, GAME_LOADING_CAP_MS));
     const completion = waitForCompleteDeck ? ready : Promise.race([ready, cap]);
     void completion
       .catch((error) => console.warn("[game prefetch] card preparation failed:", error))
       .finally(() => {
+        if (signal.aborted) return;
         useGameStore.setState({ isPrefetchingCards: false });
         if (!waitForCompleteDeck) void renderDeckPools();
+        if (!waitForDeck) {
+          void openingImages.then(() => prefetchAllCards(likelyCards, deckCards, signal, false));
+        }
       });
-    if (waitForDeck) {
-      return () => {
-        cancelled = true;
-        cancelIdle();
-      };
-    }
-    void prefetchCards(likelyCards).then(() => {
-      if (cancelled) return;
-      cancelIdle = scheduleIdle(() => {
-        void prefetchCards(deckCards).then(() => {
-          if (cancelled) return;
-          cancelIdle = scheduleIdle(() => void prefetchCards(deckCards, "art"));
-        });
-      });
-    });
-    return () => {
-      cancelled = true;
-      cancelIdle();
-    };
-  }, [gameView, isPrefetchingCards, mode, waitForCompleteDeck]);
+  }, [hasGameView, isPrefetchingCards, mode, waitForCompleteDeck]);
 }
