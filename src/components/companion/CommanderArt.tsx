@@ -1,9 +1,9 @@
 import { cn } from "@/lib/utils";
 import { ScryfallImg } from "@/components/ScryfallImg";
-import type { CompanionPlayer } from "@/stores/useCompanionStore.types";
+import type { CompanionCommanderRef } from "@/stores/useCompanionStore.types";
 
 interface CommanderArtProps {
-  refs: CompanionPlayer["commanders"];
+  refs: [CompanionCommanderRef | null, CompanionCommanderRef | null];
   className?: string;
   variant?: "banner" | "avatar";
 }

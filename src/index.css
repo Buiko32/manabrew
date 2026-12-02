@@ -5,8 +5,6 @@
   --font-serif: "Alegreya Sans", system-ui, -apple-system, sans-serif;
   --font-game: "Source Sans 3 Variable", system-ui, -apple-system, sans-serif;
 
-  --container-deck-browse-dock: 74rem;
-
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

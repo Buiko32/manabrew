@@ -9,7 +9,7 @@ import {
   COMPANION_ACCENT_COLORS,
   COMPANION_LETHAL_COMMANDER_DAMAGE,
 } from "@/stores/useCompanionStore.constants";
-import type { CompanionCommanderSlot, CompanionPlayer } from "@/stores/useCompanionStore.types";
+import type { CompanionPlayer } from "@/stores/useCompanionStore.types";
 interface CommanderDamageDialogProps {
   target: CompanionPlayer;
   source: CompanionPlayer;
@@ -22,7 +22,6 @@ export function CommanderDamageDialog({
   open,
   onOpenChange,
 }: CommanderDamageDialogProps) {
-  const oathbreaker = useCompanionStore((s) => s.session?.oathbreaker ?? false);
   const sourceAccent = COMPANION_ACCENT_COLORS[source.accentKey];
   const targetAccent = COMPANION_ACCENT_COLORS[target.accentKey];
   return (
@@ -53,11 +52,8 @@ export function CommanderDamageDialog({
         {open && (
           <div className="flex flex-col gap-2.5">
             <DamageStepper target={target} source={source} slot={0} accent={sourceAccent} />
-            {!oathbreaker && source.commanders[1] && (
+            {source.commanders[1] && (
               <DamageStepper target={target} source={source} slot={1} accent={sourceAccent} />
-            )}
-            {oathbreaker && source.commanders[2] && (
-              <DamageStepper target={target} source={source} slot={2} accent={sourceAccent} />
             )}
           </div>
         )}
@@ -115,14 +111,13 @@ function DamageStepper({
 }: {
   target: CompanionPlayer;
   source: CompanionPlayer;
-  slot: CompanionCommanderSlot;
+  slot: 0 | 1;
   accent: string;
 }) {
   const adjust = useCompanionStore((s) => s.adjustCommanderDamage);
-  const damage = target.commanderDamage[source.id]?.[slot] ?? 0;
+  const damage = (target.commanderDamage[source.id] ?? [0, 0])[slot];
   const commander = source.commanders[slot];
-  const label =
-    commander?.name ?? (slot === 0 ? "Commander" : slot === 2 ? "Second Oathbreaker" : "Partner");
+  const label = commander?.name ?? (slot === 0 ? `Commander` : `Partner`);
   const lethal = damage >= COMPANION_LETHAL_COMMANDER_DAMAGE;
   const dec = useHoldStep(
     useCallback(() => adjust(target.id, source.id, slot, -1), [adjust, target.id, source.id, slot]),

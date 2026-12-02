@@ -14,8 +14,6 @@ interface FormatDropdownProps {
   formats: readonly { id: string; name: string }[];
   onValueChange: (formatId: string) => void;
   align?: "start" | "end";
-  triggerClassName?: string;
-  triggerLabel?: string;
   children?: ReactNode;
 }
 
@@ -24,23 +22,15 @@ export function FormatDropdown({
   formats,
   onValueChange,
   align = "start",
-  triggerClassName,
-  triggerLabel,
   children,
 }: FormatDropdownProps) {
-  const name = formats.find((format) => format.id === value)?.name ?? "Choose format";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {children ?? (
-          <Button
-            variant="outline"
-            size="sm"
-            className={triggerClassName}
-            aria-label={triggerLabel ? `${triggerLabel}: ${name}` : undefined}
-          >
+          <Button variant="outline" size="sm">
             <FormatBadge formatId={value} />
-            {name}
+            {formats.find((format) => format.id === value)?.name ?? "Choose format"}
             <ChevronDown />
           </Button>
         )}

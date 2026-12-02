@@ -5,6 +5,7 @@ let wasmUrl = null;
 
 let booting = null;
 let gameRunning = false;
+let supervised = false;
 
 const postEvent = (event, payload) => self.postMessage({ type: "event", event, payload });
 
@@ -29,6 +30,7 @@ const postError = (requestId, error) =>
   });
 
 function supervise(command) {
+  supervised = true;
   let active;
   let candidate;
   let timer;
@@ -72,7 +74,6 @@ function supervise(command) {
       event.preventDefault();
       if (instance === candidate) fail(event.message);
       else if (instance === active) {
-        if (!started) self.onmessage = handleCommand;
         stop();
         postEvent("game:forced_end", {
           reason: "worker_error",
@@ -134,10 +135,7 @@ function supervise(command) {
       }
       if (data.type === "response" && data.requestId === command.requestId) {
         started = true;
-        if (data.error) {
-          stop();
-          self.onmessage = handleCommand;
-        }
+        if (data.error) stop();
       }
       if (data.event === "game:directive_lanes") directiveLanes = data.payload;
       if (data.event === "game:forced_end" || data.event === "game:over") stop();
@@ -254,7 +252,11 @@ function commanderNames(deck, fallback) {
   return single ? [single] : [];
 }
 
-/** Use the clock only when the caller has not supplied a seed. */
+/**
+ * The clock unless the caller pins one. A pinned seed makes a bench rerun start
+ * from the same shuffle; it does not make the game replay, because the AI's
+ * timeouts and the host's scheduling still vary.
+ */
 function gameSeed(args) {
   const seed = args && Number(args.seed);
   return Number.isInteger(seed) && seed > 0 ? seed % 2147483647 : Date.now() % 2147483647;
@@ -317,7 +319,6 @@ async function startGame(requestId, args) {
     snapshotRecording: !args || args.snapshotRecording !== false,
     decisionJournal: args?.decisionJournal === true,
     journalRewind: args?.journalRewind === true,
-    forgeAiPolicy: args?.forgeAiPolicy,
     players: [
       {
         name: watchOnly ? "Manabot 1" : "You",
@@ -423,7 +424,6 @@ async function startMultiplayerGame(requestId, args) {
     snapshotRecording: !args || args.snapshotRecording !== false,
     decisionJournal: args?.decisionJournal === true,
     journalRewind: args?.journalRewind === true,
-    forgeAiPolicy: args?.forgeAiPolicy,
     players: decks.map((deck, index) => ({
       name: playerNames[index] || `Player ${index + 1}`,
       ai: forgeAiSeats.has(index),
@@ -454,10 +454,11 @@ async function startMultiplayerGame(requestId, args) {
   }
 }
 
-function handleCommand(e) {
+self.onmessage = (e) => {
   const msg = e.data;
   if (!msg || msg.type !== "command") return;
   if (
+    !supervised &&
     !msg.args?.forgeLeaf &&
     msg.args?.journalRewind &&
     (msg.command === "start_game" || msg.command === "start_multiplayer_game")
@@ -493,8 +494,6 @@ function handleCommand(e) {
     msg.requestId,
     `the Forge engine does not implement "${msg.command}" — it should have gone to the Rust worker`,
   );
-}
-
-self.onmessage = handleCommand;
+};
 
 postEvent("worker:init", { stage: "ready" });

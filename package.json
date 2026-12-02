@@ -1,7 +1,7 @@
 {
   "name": "manabrew",
   "private": true,
-  "version": "3.101.0",
+  "version": "3.98.0",
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "engines": {
@@ -48,7 +48,6 @@
     "build:harness": "node scripts/harness.mjs build",
     "test:forge-supervisor": "node --test packages/forge-wasm/forge-engine.worker.test.mjs",
     "test:forge-rewind": "node scripts/forge-tests/rewind.mjs",
-    "test:forge-webimage-rewind": "node scripts/forge-tests/rewind-webimage.mjs",
     "bench:stress": "node scripts/engine-bench/stress.mjs",
     "bench:manabot": "node scripts/engine-bench/manabot-game.mjs",
     "bench:manabot-pop": "node scripts/engine-bench/manabot-pop.mjs",
@@ -95,11 +94,6 @@
     ]
   },
   "dependencies": {
-    "@codemirror/autocomplete": "^6.20.4",
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/search": "^6.7.3",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/utilities": "^3.2.2",
     "@emotion/react": "^11.14.0",

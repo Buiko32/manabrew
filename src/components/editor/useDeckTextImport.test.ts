@@ -13,10 +13,6 @@ vi.mock("@/api/scryfall", () => ({
   scryfallCardKey: (name: string, setCode?: string, collectorNumber?: string) =>
     [name, setCode, collectorNumber].filter(Boolean).join("::").toLowerCase(),
 }));
-vi.mock("@/lib/clientAnalytics", () => ({
-  renewClientVisitId: vi.fn(),
-  trackClientEvent: vi.fn(),
-}));
 vi.mock("@/stores/useScryfallStore", () => ({
   chooseImageUrisForCard: (card: ScryfallCard) => card.image_uris,
   useScryfallStore: {

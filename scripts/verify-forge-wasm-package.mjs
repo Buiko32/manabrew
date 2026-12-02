@@ -242,7 +242,6 @@ writeFileSync(
     "  mulligan: () => ({ keep: true }),",
     "  mulliganPutBack: () => ({ cardIds: [] }),",
     "  diceRolled: () => ({}),",
-    '  chooseStartingPlayer: (p) => ({ type: "chooseStartingPlayerDecision", playerId: p.decidingPlayerId }),',
     "  revealCards: () => ({}),",
     '  chooseAction: () => ({ type: "pass" }),',
     "  chooseBoolean: () => ({ value: false }),",

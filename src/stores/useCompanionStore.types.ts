@@ -24,7 +24,7 @@ export interface CompanionCommanderRef {
   imageUrl?: string;
 }
 
-export type CompanionCommanderSlot = 0 | 1 | 2 | 3;
+export type CompanionCommanderSlot = 0 | 1;
 
 export interface CompanionPlayer {
   id: string;
@@ -32,15 +32,9 @@ export interface CompanionPlayer {
   accentKey: CompanionAccentKey;
   life: number;
   counters: CompanionCounter[];
-  commanders: [
-    CompanionCommanderRef | null,
-    CompanionCommanderRef | null,
-    (CompanionCommanderRef | null)?,
-    (CompanionCommanderRef | null)?,
-  ];
-  commanderDamage: Record<string, [number, number, number?, number?]>;
-  companion?: CompanionCommanderRef | null;
-  commanderCasts?: [number, number, number?, number?];
+  commanders: [CompanionCommanderRef | null, CompanionCommanderRef | null];
+  commanderDamage: Record<string, [number, number]>;
+  commanderCasts?: [number, number];
   isDead: boolean;
   isMonarch?: boolean;
   hasInitiative?: boolean;
@@ -51,12 +45,6 @@ export interface CompanionPlayer {
   timeMs?: number;
   notes?: string;
   freeLayout?: { x: number; y: number; rotation: number; scale?: number };
-}
-
-export interface CompanionCommanderSetup {
-  commanders: CompanionPlayer["commanders"];
-  companion: CompanionCommanderRef | null;
-  name?: string;
 }
 
 export type CompanionAccentKey =
@@ -128,13 +116,6 @@ export type CompanionEvent =
       next: CompanionCommanderRef | null;
       at: number;
     }
-  | {
-      type: "commanderSetup";
-      playerId: string;
-      prev: CompanionCommanderSetup;
-      next: CompanionCommanderSetup;
-      at: number;
-    }
   | { type: "dead"; playerId: string; prev: boolean; next: boolean; at: number };
 
 export interface CompanionSession {
@@ -144,7 +125,6 @@ export interface CompanionSession {
   commanderRules: boolean;
   layout: CompanionLayout;
   players: CompanionPlayer[];
-  gridSeatOrder?: readonly string[];
   history: CompanionEvent[];
   redoStack: CompanionEvent[];
   dayNight: "day" | "night" | null;
@@ -155,10 +135,11 @@ export interface CompanionSession {
   /** When true, the below-bar phase strip is shown and turn passes advance
    *  phases. Off by default — most casual life tracking ignores phases. */
   phasesEnabled?: boolean;
+  /** When true, the partner commander slot represents an Oathbreaker
+   *  "signature spell" rather than a second commander. UI-only flag. */
   oathbreaker?: boolean;
   tag?: string;
   activePlayerId: string | null;
-  turnOrder?: string[];
   turn: number;
   lastFirstPlayerId: string | null;
 }

@@ -89,10 +89,6 @@ const acknowledge = async () => {
       if (!type || type === "chooseAction") return true;
       const answers = {
         diceRolled: { type: "diceRolledAcknowledged" },
-        chooseStartingPlayer: {
-          type: "chooseStartingPlayerDecision",
-          playerId: prompt.decidingPlayerId,
-        },
         revealCards: { type: "revealCardsAcknowledged" },
         mulligan: { type: "mulliganDecision", keep: true },
       };

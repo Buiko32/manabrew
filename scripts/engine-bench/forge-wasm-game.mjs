@@ -121,10 +121,6 @@ const REPLIES = {
     cardIds: (p.input.handCardIds || []).slice(0, p.input.count || 0),
   }),
   diceRolled: () => ({ type: "diceRolledAcknowledged" }),
-  chooseStartingPlayer: (p) => ({
-    type: "chooseStartingPlayerDecision",
-    playerId: p.decidingPlayerId,
-  }),
   revealCards: () => ({ type: "revealCardsAcknowledged" }),
   chooseAction: () => ({ type: "pass" }),
   chooseBoolean: () => ({ type: "decision", value: false }),

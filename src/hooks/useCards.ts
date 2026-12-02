@@ -10,8 +10,6 @@ interface CardSearchData {
 
 export function useCardSearch(query: string, order?: string, dir?: string) {
   const locale = useScryfallStore((state) => state.locale);
-  const search = useMemo(() => ({ query, order, dir, locale }), [query, order, dir, locale]);
-  const [startedSearch, setStartedSearch] = useState(search);
   const requestIdRef = useRef(0);
   const [pages, setPages] = useState<ScryfallListResponse[]>([]);
   const [status, setStatus] = useState<CardSearchStatus>("pending");
@@ -20,11 +18,10 @@ export function useCardSearch(query: string, order?: string, dir?: string) {
 
   useEffect(() => {
     const requestId = ++requestIdRef.current;
-    setStartedSearch(search);
     setPages([]);
     setError(null);
 
-    if (search.query.length === 0) {
+    if (query.length === 0) {
       setStatus("pending");
       setIsFetchingNextPage(false);
       return;
@@ -34,7 +31,7 @@ export function useCardSearch(query: string, order?: string, dir?: string) {
     setIsFetchingNextPage(true);
     useScryfallStore
       .getState()
-      .searchCards(search.query, 1, search.order, search.dir)
+      .searchCards(query, 1, order, dir)
       .then((page) => {
         if (requestId !== requestIdRef.current) return;
         setPages([page]);
@@ -49,7 +46,7 @@ export function useCardSearch(query: string, order?: string, dir?: string) {
         if (requestId !== requestIdRef.current) return;
         setIsFetchingNextPage(false);
       });
-  }, [search]);
+  }, [query, order, dir, locale]);
 
   const hasNextPage = pages.at(-1)?.has_more ?? false;
 
@@ -77,13 +74,12 @@ export function useCardSearch(query: string, order?: string, dir?: string) {
     [pages],
   );
 
-  const current = startedSearch === search;
   return {
-    data: current ? data : undefined,
-    error: current ? error : null,
+    data,
+    error,
     fetchNextPage,
-    hasNextPage: current && hasNextPage,
-    isFetchingNextPage: current && isFetchingNextPage,
-    status: current ? status : ("pending" as const),
+    hasNextPage,
+    isFetchingNextPage,
+    status,
   };
 }

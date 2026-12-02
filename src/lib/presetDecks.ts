@@ -37,7 +37,6 @@ export interface PresetDeckDefinition {
   color: string;
   format?: DeckFormat | "historicBrawl";
   commander?: string;
-  signatureSpell?: string;
   coverCardName?: string;
   engines?: EngineKind[];
   cards: PresetDeckCardDefinition[];
@@ -93,16 +92,12 @@ export function expandPresetDeckDefinition(preset: PresetDeckDefinition): Preset
   const cards: DeckCard[] = [];
   const sideboard: DeckCard[] = [];
   let commander: DeckCard | undefined;
-  let signatureSpell: DeckCard | undefined;
 
   const presetCommander = preset.commander ? frontFaceName(preset.commander) : undefined;
-  const presetSignatureSpell = preset.signatureSpell
-    ? frontFaceName(preset.signatureSpell)
-    : undefined;
   const appendCards = (
     entries: PresetDeckCardDefinition[],
     destination: DeckCard[],
-    extractCommanders = false,
+    extractCommander = false,
   ) => {
     for (const entry of entries) {
       const name = frontFaceName(entry.name);
@@ -131,10 +126,8 @@ export function expandPresetDeckDefinition(preset: PresetDeckDefinition): Preset
           allParts: entry.allParts,
         };
 
-        if (extractCommanders && !commander && name === presetCommander) {
+        if (extractCommander && !commander && name === presetCommander) {
           commander = card;
-        } else if (extractCommanders && !signatureSpell && name === presetSignatureSpell) {
-          signatureSpell = card;
         } else {
           destination.push(card);
         }
@@ -144,15 +137,10 @@ export function expandPresetDeckDefinition(preset: PresetDeckDefinition): Preset
   appendCards(preset.cards, cards, true);
   appendCards(preset.sideboard ?? [], sideboard);
 
+  // Commander goes in `commanders[]`, not the main 99 — strip it out of cards.
   if (preset.commander && !commander) {
     throw new Error(`Preset commander missing from cards: ${preset.commander}`);
   }
-  if (preset.signatureSpell && !signatureSpell) {
-    throw new Error(`Preset signature spell missing from cards: ${preset.signatureSpell}`);
-  }
-  const commanders = [commander, signatureSpell].filter(
-    (card): card is DeckCard => card !== undefined,
-  );
 
   return {
     id: preset.id,
@@ -165,7 +153,7 @@ export function expandPresetDeckDefinition(preset: PresetDeckDefinition): Preset
       : (presetCommander ?? choosePresetCoverCardName(preset.cards)),
     cards,
     sideboard,
-    commanders: commanders.length > 0 ? commanders : undefined,
+    commanders: commander ? [commander] : undefined,
     engines: preset.engines,
   };
 }

@@ -10,8 +10,6 @@ import {
   GAME_FORMATS,
   validateDeckSections,
   commanderPairLabel,
-  type DeckValidation,
-  type DeckValidationInput,
   type GameFormat,
 } from "@/lib/formats";
 import { useIsShortScreen, useIsTouch } from "@/hooks/useBreakpoints";
@@ -29,6 +27,8 @@ import { useCardPool } from "@/hooks/useCardPool";
 import { useHubStore } from "@/stores/useHubStore";
 import type { DeckHubEntryDetail, DeckHubEntrySummary } from "@/api/hubTypes";
 
+import type { CardPool, DeckValidation, DeckValidationInput } from "@/lib/formats";
+
 export interface DeckPickerEntry {
   id: string;
   name: string;
@@ -42,12 +42,6 @@ export interface DeckPickerEntry {
   cards: DeckCard[];
   formatId: string;
   commanderName?: string;
-}
-
-export interface CommanderImportOptions {
-  formats: readonly string[];
-  isCandidate: (card: DeckCard, format: Deck["format"]) => boolean;
-  validate: (input: DeckValidationInput) => DeckValidation;
 }
 
 export interface DeckSelectionModel {
@@ -75,12 +69,13 @@ export interface DeckSelectionModel {
   filteredUserDecks: DeckPickerEntry[];
   filteredPresetEntries: DeckPickerEntry[];
   searchLower: string;
-  validateDeck: (entry: DeckPickerEntry) => DeckValidation;
-  validateHubDeck: (deck: Deck) => DeckValidation;
+  cardPool: CardPool;
+  userDeckValidationInput: (entry: DeckPickerEntry) => DeckValidationInput;
+  hubDeckValidationInput: (deck: Deck) => DeckValidationInput;
   selectedDeckEntry: DeckPickerEntry | undefined;
   selectedDeckCommanders: DeckCard[];
   selectedPartnerLabel: string | null;
-  commanderCandidates: string[];
+  legendaryCreatures: string[];
   needsCommander: boolean;
   selectedDeckValidation: DeckValidation;
   isReady: boolean;
@@ -99,7 +94,6 @@ interface DeckSelectionOptions {
   mode?: "play" | "lobby";
   engineKind?: EngineKind;
   forcedFormatId?: string;
-  commanderImport?: CommanderImportOptions;
   preSelectedDeckId?: string;
   preSelectedHubDeckId?: string;
   preSelectedDeck?: PlayerDeckInfo;
@@ -119,7 +113,6 @@ export function useDeckSelection({
   mode = "play",
   engineKind,
   forcedFormatId,
-  commanderImport,
   preSelectedDeckId,
   preSelectedHubDeckId,
   preSelectedDeck,
@@ -130,7 +123,7 @@ export function useDeckSelection({
   const isReadOnly = useDeckStore((state) => state.isReadOnly);
   const ownedDecks = useOwnedDecks();
   const accountDeckDetails = useAccountDecksStore((state) => state.details);
-  const allowIllegalDecks = useGameDevStore((s) => s.allowIllegalDecks) && !commanderImport;
+  const allowIllegalDecks = useGameDevStore((s) => s.allowIllegalDecks);
   const isLobbyMode = mode === "lobby";
   const denseDecks = useIsShortScreen();
   const isTouch = useIsTouch();
@@ -156,7 +149,7 @@ export function useDeckSelection({
   const deckFormatId = selectedFormat.deckFormat ?? selectedFormat.id;
   const hubDecks = useHubDeckSearch(
     deckSearch,
-    commanderImport?.formats ?? deckFormatId,
+    deckFormatId,
     open,
     engineKind ? [engineKind] : availableEngines(),
     "community",
@@ -229,19 +222,15 @@ export function useDeckSelection({
     deckFormatId,
     selectedFormat.name,
   ]);
-  const currentDeckFingerprint = open ? getDeckFingerprint(currentDeck) : null;
-  const distinctSavedDecks = open
-    ? ownedDecks.filter(
-        (saved) =>
-          isReadOnly ||
-          saved.id === preSelectedDeckId ||
-          getDeckFingerprint(saved.deck) !== currentDeckFingerprint,
-      )
-    : [];
+  const currentDeckFingerprint = getDeckFingerprint(currentDeck);
+  const distinctSavedDecks = ownedDecks.filter(
+    (saved) =>
+      isReadOnly ||
+      saved.id === preSelectedDeckId ||
+      getDeckFingerprint(saved.deck) !== currentDeckFingerprint,
+  );
   const currentDeckIsPlayable =
-    open &&
-    !isReadOnly &&
-    (currentDeck.cards.length > 0 || (currentDeck.commanders?.length ?? 0) > 0);
+    !isReadOnly && (currentDeck.cards.length > 0 || (currentDeck.commanders?.length ?? 0) > 0);
   const allDeckCards = (d: Deck): DeckCard[] => [
     ...d.cards,
     ...d.sideboard,
@@ -296,7 +285,7 @@ export function useDeckSelection({
       commanderName: s.deck.commanders?.[0]?.identity.name,
     })),
   ];
-  const presetDeckEntries = (open ? presetDecks : []).map((deck) => ({
+  const presetDeckEntries = presetDecks.map((deck) => ({
     id: `preset__${deck.id ?? deck.name}`,
     name: deck.name,
     desc: deck.description,
@@ -328,24 +317,19 @@ export function useDeckSelection({
     ...presetDeckEntries,
   ];
   const searchLower = deckSearch.toLowerCase();
-  function matchesFormat(formatId: string, activeFormatId = deckFormatId) {
-    return commanderImport
-      ? commanderImport.formats.includes(formatId)
-      : formatId === activeFormatId;
-  }
   const filteredPreviousDeck =
     previousDeckEntry?.formatId === deckFormatId &&
     previousDeckEntry.name.toLowerCase().includes(searchLower)
       ? previousDeckEntry
       : undefined;
-  const formatPresetEntries = presetDeckEntries.filter((d) => matchesFormat(d.formatId));
+  const formatPresetEntries = presetDeckEntries.filter((d) => d.formatId === deckFormatId);
   const filteredPresetEntries = searchLower
     ? formatPresetEntries.filter(
         (d) =>
           d.name.toLowerCase().includes(searchLower) || d.desc?.toLowerCase().includes(searchLower),
       )
     : formatPresetEntries;
-  const formatUserDecks = userDecks.filter((d) => matchesFormat(d.formatId));
+  const formatUserDecks = userDecks.filter((d) => d.formatId === deckFormatId);
   const filteredUserDecks = searchLower
     ? formatUserDecks.filter((d) => d.name.toLowerCase().includes(searchLower))
     : formatUserDecks;
@@ -354,7 +338,7 @@ export function useDeckSelection({
     setSelectedCommander(defaultCommander);
   }, [selectedDeck, defaultCommander]);
   const selectedDeckEntry = allDecks.find(
-    (d) => d.id === selectedDeck && matchesFormat(d.formatId),
+    (d) => d.id === selectedDeck && d.formatId === deckFormatId,
   );
   const userDeckValidationInput = (d: DeckPickerEntry) => ({
     deck: d.sourceDeck,
@@ -366,65 +350,51 @@ export function useDeckSelection({
   });
   const hubDeckValidationInput = (deck: Deck) => ({
     deck,
-    commanderName:
-      (commanderImport && selectedDeckEntry?.sourceDeck === deck && selectedCommander) ||
-      deck.commanders?.[0]?.identity.name,
+    commanderName: deck.commanders?.[0]?.identity.name,
   });
-  const cardPool = useCardPool(
-    commanderImport
-      ? []
-      : [
-          ...filteredUserDecks.map((d) => ({
-            input: userDeckValidationInput(d),
+  const cardPool = useCardPool([
+    ...filteredUserDecks.map((d) => ({
+      input: userDeckValidationInput(d),
+      format: selectedFormat,
+    })),
+    ...(selectedDeckEntry && !selectedDeckEntry.isPreset
+      ? [
+          {
+            input: {
+              deck: selectedDeckEntry.sourceDeck,
+              commanderName: selectedCommander || selectedDeckEntry.commanderName,
+            },
             format: selectedFormat,
-          })),
-          ...(selectedDeckEntry && !selectedDeckEntry.isPreset
-            ? [
-                {
-                  input: {
-                    deck: selectedDeckEntry.sourceDeck,
-                    commanderName: selectedCommander || selectedDeckEntry.commanderName,
-                  },
-                  format: selectedFormat,
-                },
-              ]
-            : []),
-          ...hubSearchResults.flatMap((deck) =>
-            loadedHubDecks[deck.id]
-              ? [
-                  {
-                    input: hubDeckValidationInput(loadedHubDecks[deck.id].deck),
-                    format: selectedFormat,
-                  },
-                ]
-              : [],
-          ),
-        ],
-  );
-  function validate(input: DeckValidationInput, isPreset = false): DeckValidation {
-    if (commanderImport) return commanderImport.validate(input);
-    return isPreset
-      ? { legal: true, errors: [] }
-      : validateDeckSections(input, selectedFormat, cardPool);
-  }
+          },
+        ]
+      : []),
+    ...hubSearchResults.flatMap((deck) =>
+      loadedHubDecks[deck.id]
+        ? [{ input: hubDeckValidationInput(loadedHubDecks[deck.id].deck), format: selectedFormat }]
+        : [],
+    ),
+  ]);
   const selectedDeckCommanders = selectedDeckEntry?.sourceDeck.commanders ?? [];
   const selectedPartnerLabel = commanderPairLabel(
     selectedDeckCommanders,
     selectedDeckEntry?.sourceDeck.format,
   );
-  const commanderCandidates = selectedDeckEntry
-    ? [
-        ...new Set([
-          ...(selectedDeckEntry.commanderName ? [selectedDeckEntry.commanderName] : []),
-          ...(commanderImport ? selectedDeckEntry.sourceDeck.cards : selectedDeckEntry.cards)
-            .filter((card) =>
-              commanderImport
-                ? commanderImport.isCandidate(card, selectedDeckEntry.sourceDeck.format)
-                : card.supertypes?.includes("Legendary") && card.types?.includes("Creature"),
-            )
-            .map((card) => card.identity.name),
-        ]),
-      ]
+  const legendaryCreatures = selectedDeckEntry
+    ? Array.from(
+        new Map([
+          ...(selectedDeckEntry.commanderName
+            ? [
+                [selectedDeckEntry.commanderName, selectedDeckEntry.commanderName] as [
+                  string,
+                  string,
+                ],
+              ]
+            : []),
+          ...selectedDeckEntry.cards
+            .filter((c) => c.supertypes?.includes("Legendary") && c.types?.includes("Creature"))
+            .map((c) => [c.identity.name, c.identity.name] as [string, string]),
+        ]).values(),
+      )
     : [];
   const needsCommander = selectedFormat.deckRules.requiresCommander;
   const commanderValid = !needsCommander || selectedCommander !== "";
@@ -434,13 +404,16 @@ export function useDeckSelection({
     hubSearchResults.some((entry) => `hub:${entry.id}` === selectedDeck) ||
     (selectedDeck.startsWith("hub:") && selectedDeckEntry !== undefined);
   const selectedDeckValidation = selectedDeckEntry
-    ? validate(
-        {
-          deck: selectedDeckEntry.sourceDeck,
-          commanderName: selectedCommander || selectedDeckEntry.commanderName,
-        },
-        selectedDeckEntry.isPreset,
-      )
+    ? selectedDeckEntry.isPreset
+      ? { legal: true, errors: [] as string[] }
+      : validateDeckSections(
+          {
+            deck: selectedDeckEntry.sourceDeck,
+            commanderName: selectedCommander || selectedDeckEntry.commanderName,
+          },
+          selectedFormat,
+          cardPool,
+        )
     : { legal: false, errors: [] as string[] };
   const isReady =
     selectedDeckIsVisible && (selectedDeckValidation.legal || allowIllegalDecks) && commanderValid;
@@ -451,18 +424,11 @@ export function useDeckSelection({
   function selectDeck(deckId: string) {
     if (startingRef.current) return;
     invalidateHubSelection();
-    if (commanderImport && selectedDeck === deckId) return;
     setSelectedDeck(deckId);
     setSelectedCommander(allDecks.find((entry) => entry.id === deckId)?.commanderName ?? "");
   }
   function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen) {
-      invalidateHubSelection();
-      if (commanderImport) {
-        setDeckSearch("");
-        setSelectedDeck("current");
-      }
-    }
+    if (!nextOpen) invalidateHubSelection();
     onOpenChange?.(nextOpen);
   }
   async function selectHubDeck(summary: DeckHubEntrySummary, activate = false) {
@@ -482,14 +448,12 @@ export function useDeckSelection({
       setLoadedHubDecks((current) => ({ ...current, [detail.id]: detail }));
       const formatId = detail.deck.format ?? detail.format ?? "standard";
       const currentFormat = selectedFormatRef.current;
-      if (!matchesFormat(formatId, currentFormat.deckFormat ?? currentFormat.id)) {
+      if (formatId !== (currentFormat.deckFormat ?? currentFormat.id)) {
         toast.error(`"${detail.title}" is not a ${currentFormat.name} deck`);
         return;
       }
-      if (!commanderImport || selectedDeck !== `hub:${detail.id}`) {
-        setSelectedDeck(`hub:${detail.id}`);
-        setSelectedCommander(detail.deck.commanders?.[0]?.identity.name ?? "");
-      }
+      setSelectedDeck(`hub:${detail.id}`);
+      setSelectedCommander(detail.deck.commanders?.[0]?.identity.name ?? "");
       if (activate) {
         await handleCreate(
           {
@@ -524,7 +488,7 @@ export function useDeckSelection({
       toast.error(`Please select a deck`);
       return;
     }
-    if (!matchesFormat(entry.formatId)) {
+    if (entry.formatId !== deckFormatId) {
       toast.error(`Please select a deck for this format`);
       return;
     }
@@ -532,15 +496,15 @@ export function useDeckSelection({
       toast.error(`"${entry.name}" has no cards`);
       return;
     }
-    const commander = commanderImport
-      ? entry.id === selectedDeck
-        ? selectedCommander
-        : entry.commanderName
-      : (commanderOverride ?? (needsCommander ? selectedCommander : entry.commanderName));
-    const validation = validate(
-      { deck: entry.sourceDeck, commanderName: commander || entry.commanderName },
-      entry.isPreset,
-    );
+    const commander =
+      commanderOverride ?? (needsCommander ? selectedCommander : entry.commanderName);
+    const validation = entry.isPreset
+      ? { legal: true, errors: [] as string[] }
+      : validateDeckSections(
+          { deck: entry.sourceDeck, commanderName: commander || entry.commanderName },
+          selectedFormat,
+          cardPool,
+        );
     if (!validation.legal && !allowIllegalDecks) {
       toast.warning(validation.errors[0] ?? `Deck is not legal in this format`);
       return;
@@ -567,13 +531,7 @@ export function useDeckSelection({
         : savedEntry?.accountDeckId
           ? accountDeckDetails[savedEntry.accountDeckId]?.derivedFromPresetKey
           : undefined;
-      if (
-        isLobbyMode &&
-        !commanderImport &&
-        target !== "bot" &&
-        rankingPresetKey &&
-        hubDecks.enabled
-      ) {
+      if (isLobbyMode && target !== "bot" && rankingPresetKey && hubDecks.enabled) {
         try {
           const published = await loadHubDeck(rankingPresetKey);
           if (getDeckFingerprint(published.deck) === getDeckFingerprint(entry.sourceDeck)) {
@@ -633,12 +591,13 @@ export function useDeckSelection({
     filteredUserDecks,
     filteredPresetEntries,
     searchLower,
-    validateDeck: (entry) => validate(userDeckValidationInput(entry), entry.isPreset),
-    validateHubDeck: (deck) => validate(hubDeckValidationInput(deck)),
+    cardPool,
+    userDeckValidationInput,
+    hubDeckValidationInput,
     selectedDeckEntry,
     selectedDeckCommanders,
     selectedPartnerLabel,
-    commanderCandidates,
+    legendaryCreatures,
     needsCommander,
     selectedDeckValidation,
     isReady,

@@ -229,7 +229,7 @@ function NewSessionForm({
             })
           }
         >
-          Create game
+          Start game
         </Button>
       </DialogFooter>
     </>
