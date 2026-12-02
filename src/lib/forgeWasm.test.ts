@@ -126,6 +126,44 @@ describe("forge wasm trial verdict", () => {
     expect(JSON.parse(raw).attempts).toBe(2);
   });
 
+  it("retries a cached timeout for an explicit AI Lab launch", async () => {
+    const mod = await load();
+    mod.recordForgeWasmVerdict(false, "timeout", "first spectator state did not arrive");
+
+    expect(mod.retryTimedOutForgeWasmForSpectator()).toBe(true);
+    expect(mod.hasForgeWasmVerdict()).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)).toBeNull();
+  });
+
+  it("does not retry or clear a cached engine failure for AI Lab", async () => {
+    const mod = await load();
+    mod.recordForgeWasmVerdict(false, "engine", "WASM engine failed");
+    const raw = localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION);
+
+    expect(mod.retryTimedOutForgeWasmForSpectator()).toBe(false);
+    expect(mod.hasForgeWasmVerdict()).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)).toBe(raw);
+  });
+
+  it("retries a cached timeout for an explicit AI Lab launch", async () => {
+    const mod = await load();
+    mod.recordForgeWasmVerdict(false, "timeout", "first spectator state did not arrive");
+
+    expect(mod.retryTimedOutForgeWasmForSpectator()).toBe(true);
+    expect(mod.hasForgeWasmVerdict()).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)).toBeNull();
+  });
+
+  it("does not clear a cached engine failure for AI Lab", async () => {
+    const mod = await load();
+    mod.recordForgeWasmVerdict(false, "engine", "WASM engine failed");
+    const raw = localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION);
+
+    expect(mod.retryTimedOutForgeWasmForSpectator()).toBe(false);
+    expect(mod.hasForgeWasmVerdict()).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.FORGE_WASM_VALIDATION)).toBe(raw);
+  });
+
   it("clears the failure once a trial succeeds", async () => {
     const mod = await load();
     mod.recordForgeWasmVerdict(false, "timeout");
@@ -136,3 +174,4 @@ describe("forge wasm trial verdict", () => {
     expect(verdict.failure).toBeUndefined();
   });
 });
+

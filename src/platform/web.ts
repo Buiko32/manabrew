@@ -545,24 +545,23 @@ class WorkerBridge {
     }
   }
 
-  getSpectatorPauseControl(): SharedArrayBuffer | undefined {
-    return this.spectatorPauseControl ?? undefined;
-  }
 
-  setSpectatorPaused(paused: boolean): void {
-    if (!this.spectatorPauseControl) return;
+  setSpectatorPaused(paused: boolean): boolean {
+    if (!this.spectatorMode || !this.spectatorPauseControl) return false;
     const control = new Int32Array(this.spectatorPauseControl);
     Atomics.store(control, 0, paused ? 1 : 0);
     Atomics.notify(control, 0);
+    return true;
   }
 
-  setSpectatorSpeed(speed: AiLabPlaybackSpeed): void {
-    if (!this.spectatorPauseControl) return;
+  setSpectatorSpeed(speed: AiLabPlaybackSpeed): boolean {
+    if (!this.spectatorMode || !this.spectatorPauseControl) return false;
     const delayMs = speed === 0.5 ? 240 : speed === 2 ? 60 : 120;
     const control = new Int32Array(this.spectatorPauseControl);
     Atomics.store(control, 1, delayMs);
     // Wake a pacing wait so the new speed takes effect immediately.
     Atomics.notify(control, 0);
+    return true;
   }
 
   private startLocalBotWorker(
@@ -609,7 +608,12 @@ class WorkerBridge {
     };
     worker.onmessageerror = () =>
       reportClientError(new Error("Bot worker message could not be decoded"), "bot-worker");
-    worker.postMessage({ buffer, playerSlot, mirrorState });
+    worker.postMessage({
+      buffer,
+      playerSlot,
+      mirrorState,
+      pauseControl: this.spectatorMode ? this.spectatorPauseControl ?? undefined : undefined,
+    });
     this.localBotWorkers.set(playerSlot, worker);
   }
 
@@ -937,7 +941,7 @@ class WorkerBridge {
         // An AI Lab launch may switch the shared bridge from the default
         // Manabrew worker to Forge WASM. terminate() must stop the old seat
         // workers, but the new Forge worker still needs the bot-seat routing,
-        // spectator state mirroring, and pause buffer configured by startGame.
+        // spectator state mirroring configured by startGame.
         const botSetup = {
           slots: [...this.localBotSlots],
           spectatorMode: this.spectatorMode,
@@ -1068,7 +1072,6 @@ class WebGameApi implements IGameApi {
         forgeAi: !this.watchOnly && params.aiController === "forge",
         decisionJournal: params.engine === "Forge" && (this.watchOnly || params.aiController !== "forge"),
         journalRewind: params.engine === "Forge" && (this.watchOnly || params.aiController !== "forge"),
-        pauseControl: this.watchOnly ? this.bridge.getSpectatorPauseControl() : undefined,
       });
     } catch (error) {
       this.watchOnly = false;
@@ -1171,13 +1174,15 @@ class WebGameApi implements IGameApi {
   }
 
   async setSpectatorPaused(paused: boolean): Promise<void> {
-    if (!this.watchOnly) return;
-    this.bridge.setSpectatorPaused(paused);
+    if (!this.watchOnly || !this.bridge.setSpectatorPaused(paused)) {
+      throw new Error("AI Lab pause is only available during an active watch-only game.");
+    }
   }
 
   async setSpectatorSpeed(speed: AiLabPlaybackSpeed): Promise<void> {
-    if (!this.watchOnly) return;
-    this.bridge.setSpectatorSpeed(speed);
+    if (!this.watchOnly || !this.bridge.setSpectatorSpeed(speed)) {
+      throw new Error("AI Lab playback speed is only available during an active watch-only game.");
+    }
   }
 
   async endGame(): Promise<void> {

@@ -48,6 +48,7 @@ import {
   hasForgeWasmVerdict,
   resolveWebForgeLaunchRoute,
   recordForgeWasmVerdict,
+  retryTimedOutForgeWasmForSpectator,
 } from "@/lib/forgeWasm";
 import {
   FORGE_START_TIMEOUT_MESSAGE,
@@ -174,6 +175,9 @@ async function initializeGame({
   const format = getFormat(selectedFormatId);
   const startingLife = format?.deckRules.startingLife ?? DEFAULT_STARTING_LIFE;
   const platformType = getPlatform().type;
+  if (watchOnly && engine === "Forge" && platformType === "web") {
+    retryTimedOutForgeWasmForSpectator();
+  }
   const tauriForgeRoomAvailable = platformType === "tauri" && isTauriForgeRoomAvailable();
   const webForgeRoute =
     engine === "Forge" && platformType === "web"
@@ -335,7 +339,7 @@ async function initializeGame({
   });
   setErrorReportingEngine(engineLabel);
   const firstForgeStart = engine === "Forge" && platformType === "web" && !hasForgeWasmVerdict();
-  const firstPrompt = firstForgeStart ? firstGameSignal(true) : null;
+  const firstPrompt = firstForgeStart ? firstGameSignal(!watchOnly) : null;
   if (firstForgeStart) beginForgeWasmTrial();
   try {
     const start = runtime.api.startGame({
@@ -363,29 +367,29 @@ async function initializeGame({
     // A launch that never became a game must not be reported as the next one.
     abandonOfflineGame();
     clearLocalGame();
-    if (
-      firstForgeStart &&
-      isHostedEngineAvailable() &&
-      !(error instanceof GameLaunchCancelledError)
-    ) {
+    if (firstForgeStart && !(error instanceof GameLaunchCancelledError)) {
       const message = error instanceof Error ? error.message : String(error);
       recordForgeWasmVerdict(
         false,
         message === FORGE_START_TIMEOUT_MESSAGE ? "timeout" : "engine",
         message,
       );
-      return initializeGame({
-        deck,
-        opponentDecks,
-        formatId,
-        set,
-        get,
-        commanderName,
-        engine,
-        watchOnly,
-        aiController,
-        isLaunchCurrent,
-      });
+      if (watchOnly) {
+        await runtime.api.endGame().catch(() => undefined);
+      } else if (isHostedEngineAvailable()) {
+        return initializeGame({
+          deck,
+          opponentDecks,
+          formatId,
+          set,
+          get,
+          commanderName,
+          engine,
+          watchOnly,
+          aiController,
+          isLaunchCurrent,
+        });
+      }
     }
     throw error;
   } finally {

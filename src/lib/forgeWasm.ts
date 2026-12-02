@@ -71,6 +71,17 @@ export function hasForgeWasmVerdict(): boolean {
   return useForgeWasmVerdictStore.getState().verdict !== null;
 }
 
+/** Allow AI Lab to retry a local trial that timed out before its first state. */
+export function retryTimedOutForgeWasmForSpectator(): boolean {
+  const verdict = useForgeWasmVerdictStore.getState().verdict;
+  if (verdict?.ok !== false || verdict.failure !== "timeout") return false;
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(STORAGE_KEYS.FORGE_WASM_VALIDATION);
+  }
+  useForgeWasmVerdictStore.setState({ verdict: null });
+  return true;
+}
+
 export function recordForgeWasmVerdict(
   ok: boolean,
   failure?: ForgeWasmFailure,

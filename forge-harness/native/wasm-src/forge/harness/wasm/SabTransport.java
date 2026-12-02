@@ -101,19 +101,6 @@ public final class SabTransport implements InteractiveBridge {
     static native int promptOffset();
 
     @JS.Coerce
-    @JS("const shared = globalThis.__forgePauseControl; if (!shared) return; "
-        + "const control = new Int32Array(shared); "
-        + "while (Atomics.load(control, 0) === 1) Atomics.wait(control, 0, 1);")
-    static native void waitWhilePaused();
-
-    @JS.Coerce
-    @JS("const shared = globalThis.__forgePauseControl; if (!shared) return; "
-        + "const control = new Int32Array(shared); "
-        + "const delay = Math.max(0, Atomics.load(control, 1)); "
-        + "if (delay > 0 && Atomics.load(control, 0) === 0) Atomics.wait(control, 0, 0, delay);")
-    static native void paceBotDecision();
-
-    @JS.Coerce
     @JS("const sabs = globalThis.__forgeSeatSabs;"
         + "return Array.isArray(sabs) ? sabs.indexOf(globalThis.__forgeSab) : 0;")
     static native int localSeat();
@@ -235,7 +222,6 @@ public final class SabTransport implements InteractiveBridge {
         }
         JsonObject message;
         while (true) {
-            waitWhilePaused();
             if (!awaitAnswer(seat, LANE_POLL_MS)) {
                 final int lane = fullDirectiveLane();
                 if (lane >= 0) {
@@ -245,12 +231,6 @@ public final class SabTransport implements InteractiveBridge {
                 }
                 continue;
             }
-            // Polling can already be in progress when the user clicks Pause.
-            // Recheck immediately after the response arrives, then apply the
-            // playback delay before advancing the visible game state.
-            waitWhilePaused();
-            if (bot) paceBotDecision();
-            waitWhilePaused();
             message = readResponse(seat, promptJson);
             if (message != null) break;
         }
@@ -331,13 +311,9 @@ public final class SabTransport implements InteractiveBridge {
         for (int seat = 0; seat < seats; seat++) {
             JsonObject message;
             while (true) {
-                waitWhilePaused();
                 if (!awaitAnswer(seat, LANE_POLL_MS)) {
                     continue;
                 }
-                waitWhilePaused();
-                if (botSeats.contains(seat)) paceBotDecision();
-                waitWhilePaused();
                 message = readResponse(seat, promptJson);
                 if (message != null) break;
             }
@@ -442,7 +418,6 @@ public final class SabTransport implements InteractiveBridge {
 
     @Override
     public void publishState() {
-        waitWhilePaused();
         publishPublicState();
         final int seats = Math.max(1, seatCount());
         for (int viewer = 0; viewer < seats; viewer++) {

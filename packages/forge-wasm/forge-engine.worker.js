@@ -169,9 +169,6 @@ function supervise(command) {
 }
 
 function runGame(request, args) {
-  // The Forge WASM Java transport reads this shared control buffer to pause
-  // spectator games and apply the selected AI playback speed.
-  self.__forgePauseControl = args.pauseControl;
   self.__forgeRewindControl = args.rewindControl;
   self.__forgePromptOffset = args.promptOffset ?? 0;
   if (args.replaySnapshot) {
@@ -306,7 +303,6 @@ async function startGame(requestId, args) {
     postEvent("game:remote_sab", { buffer, playerSlot: `player-${index + 1}` });
   });
   shareDirectiveLanes(seatBuffers.length, 0, args.rewindDirectiveLanes);
-  self.__forgePauseControl = args?.pauseControl ?? null;
   postResponse(requestId, "game-started");
 
   const variant = forgeVariant(humanDeck);
@@ -366,8 +362,6 @@ async function startGame(requestId, args) {
       name: e instanceof Error ? e.name : undefined,
       stack: e instanceof Error ? e.stack?.slice(0, 8192) : undefined,
     });
-  } finally {
-    self.__forgePauseControl = null;
   }
 }
 
