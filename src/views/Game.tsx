@@ -20,6 +20,7 @@ import type { AiLabPlaybackSpeed } from "@/platform/types";
 import type { DeckCard } from "@/protocol/deck";
 import type { ActivatableAbilityInfo } from "@/protocol/prompts/common";
 import type { ClientCardDto, ClientPlayerDto } from "@/stores/gameStore.types";
+import { AiLabPlaybackControls } from "@/components/game/AiLabPlaybackControls";
 import { GameModals } from "@/components/game/GameModals";
 import { LandscapeGate } from "@/components/LandscapeGate";
 import { GameLoadingScreen } from "@/components/game/GameLoadingScreen";
@@ -2542,15 +2543,6 @@ export default function Game({ exitTo }: GameProps = {}) {
         relinquishedPriority ||
         (isWaitingForResponse &&
           (gameView.priorityPlayerId !== me.id || promptType === "mulligan")),
-      aiLabControls:
-        isAiLabSpectator && !gameView.gameOver
-          ? {
-              paused: aiLabPaused,
-              speed: aiLabSpeed,
-              onTogglePause: () => void toggleAiLabPause(),
-              onSpeedChange: (speed) => void changeAiLabSpeed(speed),
-            }
-          : undefined,
       waitingFor: decidingPlayer
         ? {
             name: stripUsernameTag(decidingPlayer.name),
@@ -2919,7 +2911,15 @@ export default function Game({ exitTo }: GameProps = {}) {
                   }
                 />
               )}
-              {isSpectator && (
+              {isAiLabSpectator && !gameView.gameOver && (
+                <AiLabPlaybackControls
+                  paused={aiLabPaused}
+                  speed={aiLabSpeed}
+                  onTogglePause={toggleAiLabPause}
+                  onSpeedChange={changeAiLabSpeed}
+                />
+              )}
+              {isSpectator && !isAiLabSpectator && (
                 <div className="pointer-events-auto absolute left-3 top-3 z-20 flex items-center gap-3 rounded-lg border bg-background px-3 py-2 text-ui-meta text-foreground shadow-sm">
                   <span>Watching · Public board only</span>
                   <Button variant="ghost" size="sm" onClick={() => void endGame()}>

@@ -59,12 +59,6 @@ export interface PromptActionSpec {
   isWaitingForResponse: boolean;
   isWaitingForOthers: boolean;
   spectator?: boolean;
-  aiLabControls?: {
-    paused: boolean;
-    speed: 0.5 | 1 | 2;
-    onTogglePause: () => void;
-    onSpeedChange: (speed: 0.5 | 1 | 2) => void;
-  };
   waitingFor?: WaitingForPlayer | null;
   availableAttackerIds: string[];
   pendingAttackers: string[];
