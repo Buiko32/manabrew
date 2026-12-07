@@ -57,3 +57,4 @@ Pre-commit runs `lint-staged` only; never use `--no-verify`.
 ## Fork-specific guidance
 
 - **`tauri-desktop.mjs`**: Starts Tauri desktop development and build hooks with `APP_BUILD_TARGET=desktop`, excluding browser-only AI simulation assets from native bundles.
+- **Collection scanner catalog assets use `.bin` paths.** Keep `encoding: "gzip"` in the pack manifest, not in the HTTP response for the stored bytes. Vite labels `.gz` responses as HTTP gzip, so Fetch decompresses them before the scanner can verify its pinned sizes and hashes.

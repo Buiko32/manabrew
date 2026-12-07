@@ -12,6 +12,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import forge.harness.protocol.*;
+import forge.ai.AiCache;
 import forge.card.CardStateName;
 import forge.game.Game;
 import forge.game.GameLogEntry;
@@ -336,6 +337,7 @@ public final class ManaBrewInteractiveSession {
 
     void restoreSnapshot(final SessionSnapshot snapshot) {
         snapshot.game.restoreGameState(game);
+        AiCache.clear(game);
         handKnowledge.restore(snapshot.handKnowledge);
     }
 
@@ -1090,6 +1092,33 @@ public final class ManaBrewInteractiveSession {
         }
     }
 
+    Player awaitStartingPlayerChoice(final Player chooser, final List<Player> players) {
+        final Map<String, Player> candidates = new LinkedHashMap<>();
+        for (final Player candidate : players) {
+            candidates.put("player-" + SnapshotExtractor.playerIndex(game, candidate), candidate);
+        }
+        publishAgentPrompt("player-" + SnapshotExtractor.playerIndex(game, chooser), null,
+                new ChooseStartingPlayerInput(List.copyOf(candidates.keySet())));
+        while (!closed && !game.isGameOver()) {
+            final JsonObject action = takeActionOrNull();
+            if (action == null) {
+                break;
+            }
+            final String kind = action.get("kind").getAsString();
+            if ("pass".equals(kind) || "pass_priority".equals(kind)) {
+                break;
+            }
+            if ("choose_starting_player".equals(kind)) {
+                final JsonElement id = action.get("player_id");
+                if (id != null && candidates.containsKey(id.getAsString())) {
+                    return candidates.get(id.getAsString());
+                }
+            }
+            throw new IllegalArgumentException("invalid starting-player choice");
+        }
+        return chooser;
+    }
+
     boolean awaitMulliganDecision(final int playerId, final int cardsToReturn) {
         requireAttached();
         final List<Card> cards = new ArrayList<Card>(
@@ -1126,56 +1155,14 @@ public final class ManaBrewInteractiveSession {
         return awaitCardsFromPublishedPrompt(cards, clampedCount, clampedCount);
     }
 
-    CardCollection awaitAttackers(
-            final int playerId,
-            final Combat combat,
-            final List<Card> availableAttackers
-    ) {
-        requireAttached();
-        publishAttackersPrompt(playerId, combat, availableAttackers);
-        while (!closed && !game.isGameOver()) {
-            final JsonObject action;
-            try {
-                action = takeAction();
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                return new CardCollection();
-            }
-            final String actionKind = action.has("kind") ? action.get("kind").getAsString() : "";
-            if ("pass".equals(actionKind) || "pass_priority".equals(actionKind)) {
-                return new CardCollection();
-            }
-            if (!"declare_attackers".equals(actionKind)) {
-                throw new UnsupportedOperationException("unsupported action kind: " + actionKind);
-            }
-            final CardCollection selected = new CardCollection();
-            if (action.has("assignments") && action.get("assignments").isJsonArray()) {
-                for (JsonElement element : action.getAsJsonArray("assignments")) {
-                    if (!element.isJsonObject()) {
-                        continue;
-                    }
-                    final JsonObject assignment = element.getAsJsonObject();
-                    final String attackerId = assignment.has("attackerId")
-                            ? assignment.get("attackerId").getAsString()
-                            : "";
-                    final Card selectedCard = findCardByPublishedId(availableAttackers, attackerId);
-                    if (selectedCard != null && !selected.contains(selectedCard)) {
-                        selected.add(selectedCard);
-                    }
-                }
-            }
-            return selected;
-        }
-        return new CardCollection();
-    }
-
     List<Pair<Card, GameEntity>> awaitAttackAssignments(
             final int playerId,
             final Combat combat,
-            final List<Card> availableAttackers
+            final List<Card> availableAttackers,
+            final String error
     ) {
         requireAttached();
-        publishAttackersPrompt(playerId, combat, availableAttackers);
+        publishAttackersPrompt(playerId, combat, availableAttackers, error);
         while (!closed && !game.isGameOver()) {
             final JsonObject action = takeActionOrNull();
             if (action == null) {
@@ -3027,7 +3014,8 @@ public final class ManaBrewInteractiveSession {
     private void publishAttackersPrompt(
             final int playerId,
             final Combat combat,
-            final List<Card> availableAttackers
+            final List<Card> availableAttackers,
+            final String error
     ) {
         final Map<Card, GameEntity> suggested = combat.getAttackConstraints().getLegalAttackers().getLeft();
         final List<AttackerOptionDto> attackers = new java.util.ArrayList<>();
@@ -3048,7 +3036,7 @@ public final class ManaBrewInteractiveSession {
                     defenderId(defender), defender.getName(),
                     enumFromWire(defenderKind(defender), AttackTargetKind.class)));
         }
-        publishAgentPrompt("player-" + playerId, null, new ChooseAttackersInput(attackers, attackTargets));
+        publishAgentPrompt("player-" + playerId, null, new ChooseAttackersInput(attackers, attackTargets, error));
     }
 
     private void publishBlockersPrompt(
