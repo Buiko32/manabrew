@@ -6,6 +6,7 @@
  */
 
 import { sendBufferDrained, socketIsStale } from "./keepalive";
+import { aiLabDecisionDelayMs } from "./aiLabPlaybackSpeed";
 import { useGameStore } from "@/stores/useGameStore";
 import { useServerStore } from "@/stores/useServerStore";
 import { deckHasCardCosmetics, normalizeCardCosmetics } from "@/lib/cardCosmetics";
@@ -544,7 +545,7 @@ class WorkerBridge {
     if (spectatorMode) {
       // [0] = paused flag, [1] = decision delay in milliseconds (1x default).
       this.spectatorPauseControl = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2);
-      Atomics.store(new Int32Array(this.spectatorPauseControl), 1, 120);
+      Atomics.store(new Int32Array(this.spectatorPauseControl), 1, aiLabDecisionDelayMs(1));
     }
   }
 
@@ -559,7 +560,7 @@ class WorkerBridge {
 
   setSpectatorSpeed(speed: AiLabPlaybackSpeed): boolean {
     if (!this.spectatorMode || !this.spectatorPauseControl) return false;
-    const delayMs = speed === 0.5 ? 240 : speed === 2 ? 60 : 120;
+    const delayMs = aiLabDecisionDelayMs(speed);
     const control = new Int32Array(this.spectatorPauseControl);
     Atomics.store(control, 1, delayMs);
     // Wake a pacing wait so the new speed takes effect immediately.

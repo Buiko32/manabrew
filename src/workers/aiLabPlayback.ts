@@ -1,3 +1,13 @@
+/** Wait until a spectator resumes the watch-only AI Lab game. */
+export function waitForAiLabResume(pauseControl?: SharedArrayBuffer): void {
+  if (!pauseControl) return;
+
+  const control = new Int32Array(pauseControl);
+  while (Atomics.load(control, 0) === 1) {
+    Atomics.wait(control, 0, 1);
+  }
+}
+
 /** Wait before exposing a Manabot decision in a watch-only AI Lab game. */
 export function paceAiLabDecision(pauseControl?: SharedArrayBuffer): void {
   if (!pauseControl) return;
@@ -8,9 +18,7 @@ export function paceAiLabDecision(pauseControl?: SharedArrayBuffer): void {
   for (;;) {
     // Paused time is excluded from the playback delay. A speed change may
     // wake this wait too; re-read the pause flag before doing anything else.
-    while (Atomics.load(control, 0) === 1) {
-      Atomics.wait(control, 0, 1);
-    }
+    waitForAiLabResume(pauseControl);
 
     const delayMs = Math.max(0, Atomics.load(control, 1));
     const remainingMs = delayMs - activeElapsedMs;

@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { paceAiLabDecision } from "./aiLabPlayback";
+import { paceAiLabDecision, waitForAiLabResume } from "./aiLabPlayback";
 
 describe("paceAiLabDecision", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("holds a paused response until the spectator resumes", () => {
+    const sab = new SharedArrayBuffer(8);
+    const control = new Int32Array(sab);
+    Atomics.store(control, 0, 1);
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+      Atomics.store(control, 0, 0);
+      return "ok";
+    });
+
+    waitForAiLabResume(sab);
+
+    expect(wait).toHaveBeenCalledOnce();
+  });
 
   it("does not delay ordinary bot decisions without a spectator buffer", () => {
     const wait = vi.spyOn(Atomics, "wait");
