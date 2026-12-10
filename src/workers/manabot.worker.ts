@@ -13,7 +13,7 @@
  */
 
 import init, { WasmManabot } from "../wasm/wasm";
-import { paceAiLabDecision } from "./aiLabPlayback";
+import { paceAiLabDecision, waitForAiLabResume } from "./aiLabPlayback";
 import {
   SAB_SIZE,
   SIGNAL_PROMPT_READY,
@@ -62,13 +62,21 @@ function takeFrame(signal: Int32Array, data: Uint8Array): string {
   }
 }
 
-function writeFrame(signal: Int32Array, data: Uint8Array, json: string): void {
+function writeFrame(
+  signal: Int32Array,
+  data: Uint8Array,
+  json: string,
+  pauseControl?: SharedArrayBuffer,
+): void {
   const bytes = encoder.encode(json);
   if (bytes.length > data.length) {
     throw new Error("Manabot response exceeds the shared buffer capacity.");
   }
   data.set(bytes, 0);
   Atomics.store(signal, 1, bytes.length);
+  // The frame stays invisible until SIGNAL_RESPONSE_READY, so wait at the
+  // final publication boundary in case pause was requested during encoding.
+  waitForAiLabResume(pauseControl);
   Atomics.store(signal, 0, SIGNAL_RESPONSE_READY);
   Atomics.notify(signal, 0);
 }
@@ -111,7 +119,7 @@ function play(
       const response = agent.answer_frame(json);
       if (response) {
         paceAiLabDecision(pauseControl);
-        writeFrame(signal, data, response);
+        writeFrame(signal, data, response, pauseControl);
       }
     } catch (error) {
       console.error(`[Manabot] Failed to answer ${playerSlot}:`, error);

@@ -363,6 +363,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   const [aiLabPaused, setAiLabPaused] = useState(false);
   const [aiLabSpeed, setAiLabSpeed] = useState<AiLabPlaybackSpeed>(1);
   const aiLabPausedRef = useRef(false);
+  const aiLabPauseRequestRef = useRef(0);
   const toggleAiLabPause = useCallback(async () => {
     const nextPaused = !aiLabPausedRef.current;
     const api = getSelectedGameRuntime().api;
@@ -370,12 +371,21 @@ export default function Game({ exitTo }: GameProps = {}) {
       toast.error("Pause is not supported by this game runtime.");
       return;
     }
+    const requestId = ++aiLabPauseRequestRef.current;
+    // Update the shared ref before yielding so repeated clicks always toggle
+    // from the latest requested state, even while the runtime Promise settles.
+    aiLabPausedRef.current = nextPaused;
+    setAiLabPaused(nextPaused);
     try {
       await api.setSpectatorPaused(nextPaused);
-      aiLabPausedRef.current = nextPaused;
-      setAiLabPaused(nextPaused);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the AI simulation state.");
+      if (requestId === aiLabPauseRequestRef.current) {
+        aiLabPausedRef.current = !nextPaused;
+        setAiLabPaused(!nextPaused);
+        toast.error(
+          error instanceof Error ? error.message : "Could not change the AI simulation state.",
+        );
+      }
     }
   }, []);
   const changeAiLabSpeed = useCallback(async (nextSpeed: AiLabPlaybackSpeed) => {
@@ -393,6 +403,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   }, []);
   useEffect(() => {
     if (!isAiLabSpectator) {
+      aiLabPauseRequestRef.current += 1;
       aiLabPausedRef.current = false;
       setAiLabPaused(false);
       setAiLabSpeed(1);
@@ -401,6 +412,7 @@ export default function Game({ exitTo }: GameProps = {}) {
     aiLabPausedRef.current = false;
     setAiLabPaused(false);
     return () => {
+      aiLabPauseRequestRef.current += 1;
       if (aiLabPausedRef.current) {
         const api = getSelectedGameRuntime().api;
         if (api.setSpectatorPaused) void api.setSpectatorPaused(false).catch(() => undefined);
@@ -410,6 +422,7 @@ export default function Game({ exitTo }: GameProps = {}) {
   }, [isAiLabSpectator]);
   useEffect(() => {
     if (!gameView?.gameOver) return;
+    aiLabPauseRequestRef.current += 1;
     aiLabPausedRef.current = false;
     setAiLabPaused(false);
   }, [gameView?.gameOver]);
