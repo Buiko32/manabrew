@@ -269,7 +269,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && !startsWith(github.event.head_commit.message, 'chore(release):')
+    # Optional cache-only job: dispatch manually when Apple runners are available.
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.rust == 'true' && !startsWith(github.event.head_commit.message, 'chore(release):')
     steps:
       - uses: actions/checkout@v4
         with:
@@ -505,7 +506,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && !startsWith(github.event.head_commit.message, 'chore(release):')
+    # Optional cache-only job: dispatch manually when Apple runners are available.
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.rust == 'true' && !startsWith(github.event.head_commit.message, 'chore(release):')
     steps:
       - uses: actions/checkout@v4
         with:
