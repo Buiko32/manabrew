@@ -62,9 +62,16 @@ async function prefetchAllCards(
     publishProgress();
   };
   const artFirst = usePreferencesStore.getState().battlefieldCardStyle === "art";
-  const loadArt = () => prefetchCards(deckCards, "art", onSettled, DECK_IMAGE_CONCURRENCY, signal);
+  const loadArt = () =>
+    prefetchCards(deckCards, "art", onSettled, {
+      concurrency: DECK_IMAGE_CONCURRENCY,
+      isCancelled: () => signal.aborted,
+    });
   if (artFirst) await loadArt();
-  await prefetchCards(printedCards, "full", onSettled, DECK_IMAGE_CONCURRENCY, signal);
+  await prefetchCards(printedCards, "full", onSettled, {
+    concurrency: DECK_IMAGE_CONCURRENCY,
+    isCancelled: () => signal.aborted,
+  });
   if (!artFirst) await loadArt();
 }
 

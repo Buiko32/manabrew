@@ -709,24 +709,42 @@ const cacheTexture = (url: string, texture: Texture): void => {
   }
 };
 
-function loadCardTexture(url: string): Promise<Texture> {
-  const cached = getCachedTexture(url);
-  if (cached) return Promise.resolve(cached);
-  const pending = pendingTexturePromises.get(url);
-  if (pending) return pending;
+const pickTextureUrl = (
+  u: ScryfallImageUris | undefined,
+  variant: CardTextureVariant,
+): string | undefined =>
+  variant === "art"
+    ? u?.art_crop || u?.border_crop || u?.normal || u?.large
+    : u?.border_crop || u?.normal || u?.large;
 
-  const generation = textureCacheGeneration;
-  const promise = fetchImageElement(url).then((image) => {
-    const texture = createTextureFromImage(image);
-    if (generation === textureCacheGeneration) cacheTexture(url, texture);
-    return texture;
+export function peekCardTexture(
+  deckCard: DeckCard,
+  variant: "full" | "art" = "full",
+  faceIndex = 0,
+): Texture | undefined {
+  const state = useScryfallStore.getState();
+  const deckUrl =
+    state.locale === DEFAULT_SCRYFALL_LANGUAGE &&
+    deckCard.imageLanguage === DEFAULT_SCRYFALL_LANGUAGE
+      ? pickTextureUrl(localizedDeckCardImageUris(deckCard, state.locale, faceIndex), variant)
+      : undefined;
+  if (deckUrl) {
+    const cached = getCachedTexture(deckUrl);
+    if (cached) return cached;
+  }
+  const entry = peekCardEntry(state.cards, {
+    name: deckCard.identity.name,
+    setCode: deckCard.identity.setCode || undefined,
+    collectorNumber: deckCard.identity.cardNumber || undefined,
   });
-  const clearPending = () => {
-    if (pendingTexturePromises.get(url) === promise) pendingTexturePromises.delete(url);
-  };
-  pendingTexturePromises.set(url, promise);
-  void promise.then(clearPending, clearPending);
-  return promise;
+  if (!entry) return undefined;
+  const entryUrl =
+    pickTextureUrl(
+      localizedDeckCardImageUris(deckCard, state.locale, faceIndex, entry.info, entry.imageInfo),
+      variant,
+    ) ??
+    pickTextureUrl(cardFaceImageUris(entry.info, entry.uris, faceIndex, entry.imageInfo), variant);
+  return entryUrl ? getCachedTexture(entryUrl) : undefined;
 }
 
 const pendingImagePrintings = new Map<string, Promise<ScryfallCard | undefined>>();
@@ -1046,6 +1064,50 @@ export const useScryfallStore = create<ScryfallState>()(
         }
       },
       getCardTexture: async (deckCard, variant = "full", faceIndex = 0) => {
+        const loadTextureUrl = (targetUrl: string): Promise<Texture> => {
+          const cached = getCachedTexture(targetUrl);
+          if (cached) return Promise.resolve(cached);
+          const pending = pendingTexturePromises.get(targetUrl);
+          if (pending) return pending;
+
+          const generation = textureCacheGeneration;
+          const promise = (async () => {
+            let texture: Texture | null = null;
+            if (
+              getPlatformType() !== "tauri" &&
+              canUseCardAssetWorker() &&
+              typeof fetchImageBlobData === "function"
+            ) {
+              const blob = await fetchImageBlobData(targetUrl);
+              const bitmap = await decodeCardBlobOffThread(
+                blob,
+                variant === "full",
+                CARD_RADIUS / CARD_W,
+              );
+              if (bitmap) {
+                const source = new ImageSource({ resource: bitmap });
+                source.once("destroy", () => bitmap.close());
+                texture = new Texture({ source });
+              }
+            }
+            if (!texture) {
+              const htmlImage = await fetchImageElement(targetUrl);
+              if (typeof htmlImage.decode === "function") await htmlImage.decode().catch(() => {});
+              texture = await createTextureFromImage(htmlImage, variant === "full");
+            }
+            if (generation === textureCacheGeneration) cacheTexture(targetUrl, texture);
+            return texture;
+          })();
+          const clearPending = () => {
+            if (pendingTexturePromises.get(targetUrl) === promise) {
+              pendingTexturePromises.delete(targetUrl);
+            }
+          };
+          pendingTexturePromises.set(targetUrl, promise);
+          void promise.then(clearPending, clearPending);
+          return promise;
+        };
+
         const locale = get().locale;
         const deckUris = faceIndex === 0 ? deckCard.uris : deckCard.backFace?.uris;
         const urls = (uris?: ScryfallImageUris) =>
@@ -1088,7 +1150,7 @@ export const useScryfallStore = create<ScryfallState>()(
         }
         for (const [index, url] of imageUrls.entries()) {
           try {
-            return await loadCardTexture(url);
+            return await loadTextureUrl(url);
           } catch (error) {
             if (index === imageUrls.length - 1) throw error;
           }
@@ -1349,25 +1411,64 @@ export async function prefetchCards(
   cards: DeckCard[],
   variant: CardTextureVariant = "full",
   onSettled?: () => void,
-  concurrency = cards.length,
-  signal?: AbortSignal,
+  options?: PrefetchCardsOptions,
 ): Promise<void> {
   const state = useScryfallStore.getState();
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(cards.length, concurrency) }, async () => {
-      while (next < cards.length && !signal?.aborted) {
-        const card = cards[next++];
-        try {
-          await state.getCardTexture(card, variant);
-        } catch (error) {
-          console.warn(`[scryfall] ${variant} prefetch failed for ${card.identity.name}:`, error);
-        } finally {
-          onSettled?.();
-        }
+  const uniqueGroups = new Map<string, { card: DeckCard; count: number }>();
+  for (const card of cards) {
+    const key = `${card.identity.name}|${card.identity.setCode.toLowerCase()}|${card.identity.cardNumber}`;
+    const existing = uniqueGroups.get(key);
+    if (existing) existing.count += 1;
+    else uniqueGroups.set(key, { card, count: 1 });
+  }
+  const items = [...uniqueGroups.values()];
+  if (items.length === 0) return;
+
+  const notify = (count: number) => {
+    if (!onSettled) return;
+    for (let i = 0; i < count; i++) onSettled();
+  };
+
+  const concurrency = options?.concurrency;
+  const waitForQuiet = options?.waitForQuiet === true;
+  const isCancelled = options?.isCancelled;
+  if (!concurrency && !waitForQuiet) {
+    await Promise.all(
+      items.map(({ card, count }) =>
+        state
+          .getCardTexture(card, variant)
+          .catch((err) => {
+            console.warn(`[scryfall] ${variant} prefetch failed for ${card.identity.name}:`, err);
+          })
+          .finally(() => notify(count)),
+      ),
+    );
+    return;
+  }
+
+  const limit = Math.max(1, concurrency ?? 2);
+  let cursor = 0;
+  const lane = async (): Promise<void> => {
+    while (cursor < items.length) {
+      if (isCancelled?.()) return;
+      if (waitForQuiet) {
+        await waitForInteractionQuiet();
+        if (isCancelled?.()) return;
       }
-    }),
-  );
+      const next = items[cursor++];
+      if (!next) return;
+      await state
+        .getCardTexture(next.card, variant)
+        .catch((err) => {
+          console.warn(
+            `[scryfall] ${variant} prefetch failed for ${next.card.identity.name}:`,
+            err,
+          );
+        })
+        .finally(() => notify(next.count));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
 }
 
 export function useSetLookup(): Map<string, ScryfallSet> {

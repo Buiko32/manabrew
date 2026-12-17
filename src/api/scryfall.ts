@@ -409,6 +409,7 @@ export async function fetchCardsBySet(setCode: string): Promise<ScryfallCard[]> 
   return out;
 }
 
+const SCRYFALL_IMAGE_MAX_RETRIES = 3;
 const SCRYFALL_IMAGE_TIMEOUT_MS = 8_000;
 
 async function fetchImageBlobOnce(url: string, cache: RequestCache): Promise<Blob> {
@@ -469,16 +470,13 @@ function loadImageElement(
 }
 
 export async function fetchImageElement(url: string): Promise<HTMLImageElement> {
-  if (getPlatformType() === "tauri") {
+  const onDesktop = getPlatformType() === "tauri";
+  if (onDesktop) {
     const src = await loadScryfallImage(url);
     return loadImageElement(src, url, false);
   }
-  const objectUrl = await fetchImageBlob(url, "default").catch((error: unknown) => {
-    // A prior no-CORS display request can leave a cache entry that fails CORS.
-    if (error instanceof TypeError) return fetchImageBlob(url, "reload");
-    throw error;
-  });
-  return loadImageElement(objectUrl, url, true);
+  const blob = await fetchImageBlobData(url);
+  return loadImageElement(URL.createObjectURL(blob), url, true);
 }
 
 export function normalizeManaCode(value: string): ManaCode | null {
