@@ -6,6 +6,7 @@ import {
   fetchCardsBySet,
   fetchCardByFuzzyName,
   fetchCardCollection,
+  fetchImageBlobData,
   fetchPrintsByOracleIds,
   fetchImageElement,
   fetchSets,
@@ -17,6 +18,9 @@ import {
   searchCards,
   scryfallCardKey,
 } from "@/api/scryfall";
+import { canUseCardAssetWorker, decodeCardBlobOffThread } from "@/lib/cardAssetWorker";
+import { waitForInteractionQuiet } from "@/lib/interactionQuiet";
+import { getPlatformType } from "@/platform";
 import { clearScryfallImageCache } from "@/lib/scryfallImageSource";
 import type {
   ScryfallCard,
@@ -26,7 +30,8 @@ import type {
   ScryfallSet,
 } from "@/types/scryfall";
 import type { DeckCard } from "@/protocol/deck";
-import { Texture, ImageSource } from "pixi.js";
+import { CanvasSource, ImageSource, Texture } from "pixi.js";
+import { CARD_RADIUS, CARD_W } from "@/components/game/game.constants";
 import { useEffect, useState } from "react";
 import { frontFaceName } from "@/lib/scryfall.utils";
 import { cardFaceImageUris, localizedDeckCardImageUris } from "@/lib/cardImage";
@@ -162,6 +167,20 @@ function mirrorCardKeys(entry: ScryfallEntry): string[] {
     }
   }
   return keys;
+}
+
+export function peekCardEntry(
+  bucket: Record<string, ScryfallEntry>,
+  lookup: ScryfallCardLookup,
+): CardEntry | null {
+  try {
+    const entry = bucket[cardKey(lookup)]?.card ?? null;
+    if (!entry) return null;
+    if (entry.info.image_status === "placeholder" && !entry.imageResolved) return null;
+    return entry;
+  } catch {
+    return null;
+  }
 }
 
 export function peekCard(
@@ -605,12 +624,64 @@ export const chooseImageUrisForCard = (
   return null;
 };
 
-const createTextureFromImage = (img: HTMLImageElement): Texture => {
+let roundingCanvas: HTMLCanvasElement | null = null;
+let roundingCtx: CanvasRenderingContext2D | null = null;
+
+const createTextureFromImage = async (
+  img: HTMLImageElement,
+  rounded: boolean,
+): Promise<Texture> => {
+  if (rounded && typeof document !== "undefined") {
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (width > 0 && height > 0) {
+      const radius = (CARD_RADIUS / CARD_W) * Math.min(width, height);
+      if (typeof createImageBitmap === "function") {
+        if (!roundingCanvas) {
+          roundingCanvas = document.createElement("canvas");
+          roundingCtx = roundingCanvas.getContext("2d");
+        }
+        if (roundingCtx) {
+          if (roundingCanvas.width !== width || roundingCanvas.height !== height) {
+            roundingCanvas.width = width;
+            roundingCanvas.height = height;
+          } else {
+            roundingCtx.clearRect(0, 0, width, height);
+          }
+          roundingCtx.save();
+          roundingCtx.beginPath();
+          roundingCtx.roundRect(0, 0, width, height, radius);
+          roundingCtx.clip();
+          roundingCtx.drawImage(img, 0, 0, width, height);
+          roundingCtx.restore();
+          const bitmap = await createImageBitmap(roundingCanvas).catch(() => null);
+          if (bitmap) {
+            const source = new ImageSource({ resource: bitmap });
+            source.once("destroy", () => bitmap.close());
+            return new Texture({ source });
+          }
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.beginPath();
+        ctx.roundRect(0, 0, width, height, radius);
+        ctx.clip();
+        ctx.drawImage(img, 0, 0, width, height);
+        return new Texture({
+          source: new CanvasSource({ resource: canvas, autoDensity: false, resolution: 1 }),
+        });
+      }
+    }
+  }
   const source = new ImageSource({ resource: img });
-  const tex = new Texture({ source });
-  return tex;
+  return new Texture({ source });
 };
 
+const MAX_TEXTURE_CACHE_ENTRIES = 640;
 const textureCache = new Map<string, Texture>();
 const pendingTexturePromises = new Map<string, Promise<Texture>>();
 let textureCacheGeneration = 0;
@@ -623,11 +694,19 @@ const getCachedTexture = (url: string): Texture | undefined => {
     if (texture) textureCache.delete(url);
     return undefined;
   }
+  textureCache.delete(url);
+  textureCache.set(url, texture);
   return texture;
 };
 
 const cacheTexture = (url: string, texture: Texture): void => {
+  textureCache.delete(url);
   textureCache.set(url, texture);
+  while (textureCache.size > MAX_TEXTURE_CACHE_ENTRIES) {
+    const oldestKey = textureCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    textureCache.delete(oldestKey);
+  }
 };
 
 function loadCardTexture(url: string): Promise<Texture> {
@@ -1259,6 +1338,12 @@ export const useCardRulings = (card: { rulings_uri?: string; oracle_id?: string 
 };
 
 const EMPTY_RULINGS: ScryfallRulingsResponse = { object: "list", has_more: false, data: [] };
+
+export interface PrefetchCardsOptions {
+  concurrency?: number;
+  waitForQuiet?: boolean;
+  isCancelled?: () => boolean;
+}
 
 export async function prefetchCards(
   cards: DeckCard[],

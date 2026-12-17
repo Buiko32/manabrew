@@ -411,9 +411,9 @@ export async function fetchCardsBySet(setCode: string): Promise<ScryfallCard[]> 
 
 const SCRYFALL_IMAGE_TIMEOUT_MS = 8_000;
 
-async function fetchImageBlob(url: string, cache: RequestCache): Promise<string> {
+async function fetchImageBlobOnce(url: string, cache: RequestCache): Promise<Blob> {
   const installed = await cachedCardGlintAsset(url).catch(() => undefined);
-  if (installed) return URL.createObjectURL(await installed.blob());
+  if (installed) return installed.blob();
   const response = await fetch(url, {
     cache,
     credentials: "omit",
@@ -421,7 +421,31 @@ async function fetchImageBlob(url: string, cache: RequestCache): Promise<string>
     signal: AbortSignal.timeout(SCRYFALL_IMAGE_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return URL.createObjectURL(await response.blob());
+  return response.blob();
+}
+
+export async function fetchImageBlobData(url: string): Promise<Blob> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= SCRYFALL_IMAGE_MAX_RETRIES; attempt += 1) {
+    try {
+      return await fetchImageBlobOnce(url, "no-cache");
+    } catch (err) {
+      lastError = err;
+      console.error(`[scryfall-image] load failed`, {
+        url,
+        attempt: attempt + 1,
+        of: SCRYFALL_IMAGE_MAX_RETRIES + 1,
+        err,
+      });
+      if (attempt < SCRYFALL_IMAGE_MAX_RETRIES) {
+        await sleep(2 ** attempt * 400);
+      }
+    }
+  }
+  const reason = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(
+    `[scryfall-image] failed after ${SCRYFALL_IMAGE_MAX_RETRIES + 1} attempts: ${url} (${reason})`,
+  );
 }
 
 function loadImageElement(

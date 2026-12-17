@@ -22,6 +22,7 @@ import {
   isActiveGameSessionAtPageLoadCurrent,
 } from "@/lib/activeGameSession";
 import type { SinglePlayerSetup } from "@/game/singlePlayerSetup";
+import SharedDeck from "@/views/SharedDeck";
 
 const consumedMultiplayerLaunches = new Set<string>();
 
@@ -290,6 +291,9 @@ export default function Play() {
         </div>
       </div>
     );
+  }
+  if (new URLSearchParams(location.search).has("d")) {
+    return <SharedDeck key={location.search} />;
   }
   if (pathname === ROUTES.PLAY_OFFLINE) {
     return <Navigate to={ROUTES.PLAY_OFFLINE_CONSTRUCTED} replace />;
