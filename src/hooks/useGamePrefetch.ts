@@ -6,10 +6,16 @@ import type { ClientGameView } from "@/stores/gameStore.types";
 import type { Deck, DeckCard } from "@/protocol/deck";
 import { renderCard } from "@/lib/cardRenderer";
 import { releaseCardRaster } from "@/lib/cardRenderTypes";
-import { libraryTopRendered, manabrewRenderVariants, warmDeckFaces } from "@/lib/cardFaceWarmup";
+import {
+  libraryTopRendered,
+  manabrewRenderVariants,
+  registerGameDecks,
+  warmDeckFaces,
+} from "@/lib/cardFaceWarmup";
 import { isForgeWasmActive } from "@/lib/forgeWasm";
 import { usePreferencesStore } from "@/stores/usePreferencesStore";
 import { gameCardFaceIndex } from "@/lib/gameCard";
+import { loadCardBack } from "@/pixi/cardBackTexture";
 
 export type GamePrefetchMode = "visible" | "full";
 
@@ -21,10 +27,12 @@ function cardsToPrefetchNext(view: ClientGameView, gameDecks: Record<string, Dec
   const cards: DeckCard[] = [];
   const visible = [
     ...view.players.flatMap((player) => [
-      ...player.graveyard.slice(-4),
-      ...player.exile.slice(-4),
-      ...player.library.slice(0, 2),
+      ...player.commandZone,
+      ...player.graveyard,
+      ...player.exile,
+      ...player.library.slice(0, 4),
     ]),
+    ...view.battlefield,
   ].filter((card) => !card.isFaceDown && card.identity.name !== "Hidden Card");
   for (const card of visible) {
     const deck = gameDecks[card.ownerId];
@@ -40,7 +48,8 @@ async function prefetchAllCards(
   showProgress: boolean,
 ): Promise<void> {
   const printedCards = [...likelyCards, ...deckCards];
-  const total = printedCards.length + deckCards.length;
+  const needsArt = usePreferencesStore.getState().battlefieldCardStyle === "art";
+  const total = printedCards.length + (needsArt ? deckCards.length : 0);
   let loaded = 0;
   const publishProgress = () => {
     if (showProgress && !signal.aborted) {
@@ -134,6 +143,8 @@ export function useGamePrefetch(mode: GamePrefetchMode, waitForCompleteDeck = fa
     const controller = new AbortController();
     activePrefetchRef.current = controller;
     const { signal } = controller;
+    registerGameDecks(decks);
+    void loadCardBack().catch(() => undefined);
     const likelyCards = cardsToPrefetchNext(gameView, decks);
     const deckCards = Object.values(decks).flatMap(getDeckCardPool);
     const toVisibleDeckCards = (cards: ClientGameView["battlefield"]) =>
