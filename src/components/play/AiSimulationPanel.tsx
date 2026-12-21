@@ -137,8 +137,13 @@ export function AiSimulationPanel({
       return;
     }
     workerRef.current = worker;
+    const stopWorker = () => {
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+    };
     worker.onmessage = (event: MessageEvent<AiSimulationWorkerMessage>) => {
       const message = event.data;
+      if (message.type !== "ready" && message.type !== "progress") stopWorker();
       if (message.type === "ready") {
         setInitializing(false);
       } else if (message.type === "progress") {
@@ -163,10 +168,12 @@ export function AiSimulationPanel({
     };
     worker.onerror = (event) => {
       event.preventDefault();
+      stopWorker();
       setInitializing(false);
       setError(event.message || "The simulation worker could not load. Check the WASM assets.");
     };
     worker.onmessageerror = () => {
+      stopWorker();
       setInitializing(false);
       setError("The simulation worker sent an invalid message.");
     };
@@ -182,11 +189,9 @@ export function AiSimulationPanel({
     } catch (cause) {
       setInitializing(false);
       setError(cause instanceof Error ? cause.message : "Could not send decks to the worker.");
+      stopWorker();
     }
-    return () => {
-      worker.terminate();
-      if (workerRef.current === worker) workerRef.current = null;
-    };
+    return stopWorker;
   }, [decks, games, startingLife, attempt]);
 
   function cancel(): void {
