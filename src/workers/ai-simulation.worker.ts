@@ -1,5 +1,6 @@
 import init, { WasmManabot } from "../wasm/wasm";
-import { createForgeEngine } from "@forge-wasm/forge.js";
+import { restoreRun, saveGame, type SavedGame, type SimulationRun } from "../game/aiSimulationStorage";
+import { ForgeEngine } from "@forge-wasm/forge.js";
 import { runJobsConcurrently } from "../game/aiSimulationBatch";
 import {
   classifyCardPlayLabel,
@@ -16,14 +17,14 @@ import type {
 
 interface StartRequest {
   type: "start";
-  decks: Deck[];
-  games: number;
-  startingLife: number;
-  seedBase: number;
-  parallelGames?: number;
+  run: SimulationRun;
+  parallelGames: number;
+  hidden: boolean;
 }
 
-type WorkerRequest = StartRequest | { type: "cancel" };
+type WorkerRequest = StartRequest | { type: "cancel" } | { type: "visibility"; hidden: boolean };
+
+let hidden = false;
 
 interface GameOutcome {
   reason: string;
@@ -255,8 +256,11 @@ async function playOneGame(
     resolveOutcome(outcome);
   };
 
-  const engine = await createForgeEngine({
+  let lastActivity = startedAt;
+  let turnStarted = startedAt;
+  const engine = new ForgeEngine({
     onState: (state: StateUpdate, playerSlot?: string) => {
+      lastActivity = performance.now();
       const index = seatIndex(playerSlot);
       const bot = bots[index];
       if (bot) bot.observe_state?.(JSON.stringify(state));
@@ -264,12 +268,14 @@ async function playOneGame(
         const view = (state as unknown as { gameView?: GameViewSnapshot }).gameView;
         if (view) {
           finalView.current = view;
+          if ((view.turn ?? 0) > turns) turnStarted = lastActivity;
           turns = Math.max(turns, view.turn ?? 0);
         }
       }
     },
     onPrompt: (prompt: Prompt, playerSlot?: string) => {
       if (cancelRequested) return;
+      lastActivity = performance.now();
       const index = seatIndex(playerSlot);
       const bot = bots[index];
       const stats = seatStats[index];
@@ -341,44 +347,48 @@ async function playOneGame(
     onError: (error: unknown) => finish({ reason: "engine_error", message: String(error) }),
   });
 
-  bots.push(...orderedDecks.map(() => new WasmManabot()));
-  const abort = () => {
-    engine.dispose();
-    finish({ reason: "cancelled" });
-  };
+  const abort = () => finish({ reason: "cancelled" });
   cancelActiveGames.add(abort);
-  const timeout = setTimeout(() => finish({ reason: "timeout" }), 900_000);
+  let timeout: ReturnType<typeof setTimeout>;
+  function checkDeadline() {
+    const now = performance.now();
+    const remaining = Math.min(
+      lastActivity + 90_000,
+      turnStarted + 300_000,
+      startedAt + 900_000,
+    ) - now;
+    if (remaining > 0) timeout = setTimeout(checkDeadline, remaining);
+    else finish({ reason: now - startedAt >= 900_000 ? "timeout" : "stalled" });
+  }
+  timeout = setTimeout(checkDeadline, 90_000);
 
   try {
-    let outcome: GameOutcome;
-    try {
-      if (cancelRequested) abort();
-      else {
-        await engine.startMultiplayerGame({
-          decks: orderedDecks,
-          playerNames: orderedDecks.map((_, index) => `Manabot ${index + 1}`),
-          commanderNames: orderedDecks.map(
-            (deck) => deck.commanders?.[0]?.identity?.name ?? null,
-          ),
-          enginePlayerIndex: 0,
-          botSeats: orderedDecks.map((_, index) => index).filter((index) => index !== 0),
-          startingLife,
-          seed,
-          snapshotRecording: false,
-          decisionJournal: false,
-          journalRewind: false,
-        });
-      }
-      outcome = await ended;
-    } catch (error) {
-      if (!cancelRequested) throw error;
-      outcome = { reason: "cancelled" };
+    if (cancelRequested) abort();
+    else {
+      for (let i = 0; i < orderedDecks.length; i++) bots.push(new WasmManabot());
+      void engine.startMultiplayerGame({
+        decks: orderedDecks,
+        playerNames: orderedDecks.map((_, index) => `Manabot ${index + 1}`),
+        commanderNames: orderedDecks.map(
+          (deck) => deck.commanders?.[0]?.identity?.name ?? null,
+        ),
+        enginePlayerIndex: 0,
+        botSeats: orderedDecks.map((_, index) => index).filter((index) => index !== 0),
+        startingLife,
+        seed,
+        snapshotRecording: false,
+        decisionJournal: false,
+        journalRewind: false,
+      }).catch((error) => finish({ reason: "startup_error", message: String(error) }));
     }
+    const outcome = await ended;
+    if (outcome.reason === "startup_error") throw new Error(outcome.message);
     const winnerId = finalView.current?.winnerId ?? null;
     const winnerSeat = winnerId?.startsWith("player-")
       ? Number(winnerId.slice("player-".length))
       : null;
     const validWinner =
+      outcome.reason === "game:over" &&
       winnerSeat !== null && Number.isInteger(winnerSeat) && winnerSeat >= 0 && winnerSeat < decks.length;
     return {
       game: gameNumber,
@@ -407,54 +417,84 @@ async function runSimulation(request: StartRequest): Promise<void> {
   running = true;
   cancelRequested = false;
   try {
-    if (request.decks.length < 2) throw new Error("Choose at least two decks.");
-    await init();
-    // Let the UI distinguish a slow first game from a failed WASM download.
-    post({ type: "ready" });
-    const games = Math.max(1, Math.min(250, Math.floor(request.games)));
-    // Desktop runs two isolated Forge games in parallel; phones run one.
-    // Do not trust arbitrary values from the UI: cap concurrency at two.
-    const parallelGames = request.parallelGames === 2 ? 2 : 1;
+    const { run } = request;
+    hidden = request.hidden;
+    if (run.decks.length < 2) throw new Error("Choose at least two decks.");
+    const games = Math.max(1, Math.min(250, Math.floor(run.games)));
     const results: AiSimulationGameResult[] = [];
     const latencyCounts = new Map<number, number>();
+    function include({ result, latencies }: SavedGame) {
+      results.push(result);
+      for (const [ms, count] of latencies) {
+        latencyCounts.set(ms, (latencyCounts.get(ms) ?? 0) + count);
+      }
+    }
+    let persistent = true;
+    try {
+      for (const game of await restoreRun(run)) include(game);
+    } catch {
+      persistent = false;
+    }
+    const done = new Set(results.map((result) => result.game));
+    const pending = Array.from({ length: games }, (_, i) => i).filter((i) => !done.has(i + 1));
+    if (!pending.length) {
+      results.sort((a, b) => a.game - b.game);
+      post({ type: "complete", summary: aggregate(run.decks, games, results, latencyCounts) });
+      return;
+    }
+    const { memory } = await init();
+    const baseline = memory.buffer.byteLength;
+    let constrained = false;
+    function status() {
+      const bytes = memory.buffer.byteLength;
+      if (bytes >= 256 * 1024 ** 2 || bytes - baseline >= 64 * 1024 ** 2) constrained = true;
+      const parallel = request.parallelGames === 2 && !hidden && !constrained ? 2 : 1;
+      return { parallel, persistent, botBytes: bytes, baseline };
+    }
+    post({ type: "ready", completed: results.length, ...status() });
     await runJobsConcurrently(
-      games,
-      parallelGames,
+      pending.length,
+      () => status().parallel,
       () => cancelRequested,
-      (index) => {
-        const rotation = index % request.decks.length;
-        const deckOrder = request.decks.map((_, at) => (at + rotation) % request.decks.length);
-        return playOneGame(
-          request.decks,
-          deckOrder,
-          index + 1,
-          request.seedBase + index,
-          request.startingLife,
-        );
+      (job) => {
+        const index = pending[job]!;
+        const rotation = index % run.decks.length;
+        const deckOrder = run.decks.map((_, at) => (at + rotation) % run.decks.length);
+        return playOneGame(run.decks, deckOrder, index + 1, run.seedBase + index, run.startingLife);
       },
-      (result) => {
+      async (result) => {
         if (result.outcome === "cancelled") return;
-        // Rounding before ranking preserves the reported integer percentiles.
+        if (result.outcome === "stalled" || result.outcome === "timeout") constrained = true;
+        const latencies = new Map<number, number>();
         for (const sample of result.responseLatencies) {
           if (!Number.isFinite(sample)) continue;
           const ms = Math.round(sample);
-          latencyCounts.set(ms, (latencyCounts.get(ms) ?? 0) + 1);
+          latencies.set(ms, (latencies.get(ms) ?? 0) + 1);
         }
         result.responseLatencies = [];
-        results.push(result);
+        const gameData = { result, latencies };
+        if (persistent) {
+          try {
+            if (!(await saveGame(run, gameData))) persistent = false;
+          } catch {
+            persistent = false;
+          }
+        }
+        include(gameData);
         const { game, winnerDeckIndex, outcome } = result;
         post({
           type: "progress",
           completed: results.length,
           total: games,
           lastGame: { game, winnerDeckIndex, outcome },
+          ...status(),
         });
       },
     );
     // Concurrent games finish out of order. Keep the game log chronological,
     // with the original seed and seat rotation for every numbered game.
     results.sort((a, b) => a.game - b.game);
-    const summary = aggregate(request.decks, games, results, latencyCounts);
+    const summary = aggregate(run.decks, games, results, latencyCounts);
     if (cancelRequested) post({ type: "cancelled", summary });
     else post({ type: "complete", summary });
   } catch (error) {
@@ -471,6 +511,10 @@ async function runSimulation(request: StartRequest): Promise<void> {
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  if (event.data.type === "visibility") {
+    hidden = event.data.hidden;
+    return;
+  }
   if (event.data.type === "cancel") {
     cancelRequested = true;
     for (const abort of [...cancelActiveGames]) abort();
