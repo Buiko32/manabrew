@@ -73,12 +73,17 @@ export interface AiSimulationSummary {
   responseLatencyP99: number;
   decks: AiSimulationDeckSummary[];
   seatWins: Array<{ seat: number; wins: number; games: number }>;
-  results: AiSimulationGameResult[];
+  results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs">[];
 }
 
 export type AiSimulationWorkerMessage =
   | { type: "ready" }
-  | { type: "progress"; completed: number; total: number; lastGame: AiSimulationGameResult }
+  | {
+      type: "progress";
+      completed: number;
+      total: number;
+      lastGame: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome">;
+    }
   | { type: "complete"; summary: AiSimulationSummary }
   | { type: "cancelled"; summary: AiSimulationSummary }
   | { type: "error"; message: string };

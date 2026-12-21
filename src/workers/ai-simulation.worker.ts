@@ -80,6 +80,7 @@ function aggregate(
   decks: Deck[],
   requestedGames: number,
   results: AiSimulationGameResult[],
+  latencyCounts: Map<number, number>,
 ): AiSimulationSummary {
   const deckTotals = decks.map(() => ({
     games: 0,
@@ -100,7 +101,16 @@ function aggregate(
   const seatWins = decks.map((_, seat) => ({ seat, wins: 0, games: 0 }));
   const turns: number[] = [];
   const durations: number[] = [];
-  const responseLatencies = results.flatMap((result) => result.responseLatencies);
+  const buckets = [...latencyCounts].sort(([a], [b]) => a - b);
+  const samples = buckets.reduce((sum, [, count]) => sum + count, 0);
+  function latencyPercentile(fraction: number): number {
+    let rank = Math.floor(samples * fraction);
+    for (const [ms, count] of buckets) {
+      if (rank < count) return ms;
+      rank -= count;
+    }
+    return 0;
+  }
   let decidedGames = 0;
 
   for (const result of results) {
@@ -162,9 +172,9 @@ function aggregate(
       ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length)
       : 0,
     medianDurationMs: median(durations),
-    responseLatencyP50: percentile(responseLatencies, 0.5),
-    responseLatencyP90: percentile(responseLatencies, 0.9),
-    responseLatencyP99: percentile(responseLatencies, 0.99),
+    responseLatencyP50: latencyPercentile(0.5),
+    responseLatencyP90: latencyPercentile(0.9),
+    responseLatencyP99: latencyPercentile(0.99),
     decks: decks.map((deck, deckIndex) => {
       const total = deckTotals[deckIndex]!;
       const average = (key: keyof typeof total) => {
@@ -200,7 +210,9 @@ function aggregate(
       };
     }),
     seatWins,
-    results,
+    results: results.map(({ game, winnerDeckIndex, outcome, turns, durationMs }) => ({
+      game, winnerDeckIndex, outcome, turns, durationMs,
+    })),
   };
 }
 
@@ -404,6 +416,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
     // Do not trust arbitrary values from the UI: cap concurrency at two.
     const parallelGames = request.parallelGames === 2 ? 2 : 1;
     const results: AiSimulationGameResult[] = [];
+    const latencyCounts = new Map<number, number>();
     await runJobsConcurrently(
       games,
       parallelGames,
@@ -421,19 +434,27 @@ async function runSimulation(request: StartRequest): Promise<void> {
       },
       (result) => {
         if (result.outcome === "cancelled") return;
+        // Rounding before ranking preserves the reported integer percentiles.
+        for (const sample of result.responseLatencies) {
+          if (!Number.isFinite(sample)) continue;
+          const ms = Math.round(sample);
+          latencyCounts.set(ms, (latencyCounts.get(ms) ?? 0) + 1);
+        }
+        result.responseLatencies = [];
         results.push(result);
+        const { game, winnerDeckIndex, outcome } = result;
         post({
           type: "progress",
           completed: results.length,
           total: games,
-          lastGame: result,
+          lastGame: { game, winnerDeckIndex, outcome },
         });
       },
     );
     // Concurrent games finish out of order. Keep the game log chronological,
     // with the original seed and seat rotation for every numbered game.
     results.sort((a, b) => a.game - b.game);
-    const summary = aggregate(request.decks, games, results);
+    const summary = aggregate(request.decks, games, results, latencyCounts);
     if (cancelRequested) post({ type: "cancelled", summary });
     else post({ type: "complete", summary });
   } catch (error) {
