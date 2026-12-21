@@ -29,7 +29,10 @@ export const SIGNAL_PROMPT_PART = 4;
 const HEADER_BYTES = 8;
 
 function schedule(callback) {
-  if (typeof requestAnimationFrame === "function") return requestAnimationFrame(callback);
+  // Dedicated workers also expose animation frames, but hidden windows suspend them.
+  if (typeof document !== "undefined" && typeof requestAnimationFrame === "function") {
+    return requestAnimationFrame(callback);
+  }
   return setTimeout(callback, 0);
 }
 
@@ -160,7 +163,7 @@ export function pollSeat(seat, onMessage, onError) {
         onError?.(error, json);
       }
     }
-    schedule(poll);
+    if (!seat.cancelled) schedule(poll);
   };
   schedule(poll);
 }
