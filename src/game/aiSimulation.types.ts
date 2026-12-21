@@ -76,14 +76,21 @@ export interface AiSimulationSummary {
   results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs">[];
 }
 
+export interface SimulationStatus {
+  parallel: number;
+  persistent: boolean;
+  botBytes: number;
+  baseline: number;
+  completed: number;
+}
+
 export type AiSimulationWorkerMessage =
-  | { type: "ready" }
-  | {
+  | ({ type: "ready" } & SimulationStatus)
+  | (SimulationStatus & {
       type: "progress";
-      completed: number;
       total: number;
       lastGame: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome">;
-    }
+    })
   | { type: "complete"; summary: AiSimulationSummary }
   | { type: "cancelled"; summary: AiSimulationSummary }
   | { type: "error"; message: string };

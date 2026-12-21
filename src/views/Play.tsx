@@ -5,7 +5,9 @@ import { useServerStore } from "@/stores/useServerStore";
 import { OfflinePlaySetup } from "@/components/play/OfflinePlaySetup";
 import { AiSimulationPanel } from "@/components/play/AiSimulationPanel";
 import { getFormat } from "@/lib/formats";
-import type { Deck } from "@/protocol/deck";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { Button } from "@/components/ui/button";
+import { listRuns, deleteRun, type SimulationRun } from "@/game/aiSimulationStorage";
 import type { SelectedDeck } from "@/components/lobby/deckSelection.types";
 import { OfflinePlayShell } from "@/components/play/OfflinePlayShell";
 import { PlayHome } from "@/components/play/PlayHome";
@@ -40,11 +42,41 @@ export default function Play() {
     setMultiplayerState,
   } = useGameStore();
   const multiplayerStarted = useRef(false);
-  const [simulationRequest, setSimulationRequest] = useState<{
-    decks: Deck[];
-    games: number;
-    startingLife: number;
-  } | null>(null);
+  const owner = useAuthStore((state) => state.account?.id ?? "guest");
+  const [simulationRequest, setSimulationRequest] = useState<SimulationRun | null>(null);
+  const [saved, setSaved] = useState<Awaited<ReturnType<typeof listRuns>>>([]);
+  const [storageError, setStorageError] = useState(false);
+  const currentRun = simulationRequest?.owner === owner ? simulationRequest : null;
+
+  function openSimulation(run: SimulationRun) {
+    setSaved([]);
+    setSimulationRequest(run);
+  }
+
+  useEffect(() => {
+    if (!__AI_SIMULATION_ENABLED__ || currentRun ||
+        location.pathname.replace(/\/$/, "") !== ROUTES.PLAY_OFFLINE_AI) return;
+    let active = true;
+    void listRuns(owner).then((runs) => {
+      if (active) {
+        setSaved(runs);
+        setStorageError(false);
+      }
+    }).catch(() => {
+      if (active) setStorageError(true);
+    });
+    return () => { active = false; };
+  }, [owner, currentRun, location.pathname]);
+
+  async function discard(run: SimulationRun) {
+    try {
+      await deleteRun(run);
+      setSaved((items) => items.filter((item) => item.run.id !== run.id));
+    } catch {
+      setStorageError(true);
+    }
+  }
+
   const gameWasActive = useRef(false);
   const completedGame = useRef(false);
   const routeKey = useRef(location.key);
@@ -322,51 +354,73 @@ export default function Play() {
   return (
     <OfflinePlayShell>
       {(modeToggle) => (
-        <>
-          <OfflinePlaySetup
-            key={location.key}
-            singlePlayerSetup={singlePlayerSetup}
-            leadingControl={modeToggle}
-            preSelectedDeckId={preSelectedDeckId}
-            preSelectedHubDeckId={preSelectedHubDeckId}
-            preSelectedDeck={preSelectedDeck}
-            spectator={spectatorMode}
-            onStart={(playerDeck, opponentDecks, formatId, commanderName, setup) =>
-              startGame(
-                gamePurpose,
-                playerDeck,
-                formatId,
-                commanderName,
-                opponentDecks,
-                setup?.engine ?? resolveOfflineEngine(),
-                undefined,
-                setup,
-                spectatorMode,
-              )
-            }
-            onSimulate={
-              __AI_SIMULATION_ENABLED__ && spectatorMode
-                ? (decks, formatId, games) => {
-                    const selectedFormat = formatId || decks[0]?.format || "standard";
-                    setSimulationRequest({
-                      decks,
-                      games,
-                      startingLife: getFormat(selectedFormat)?.deckRules.startingLife ?? 20,
-                    });
-                    return Promise.resolve(true);
-                  }
-                : undefined
-            }
-          />
-          {__AI_SIMULATION_ENABLED__ && simulationRequest && (
+        <div className="flex h-full min-h-0 flex-col">
+          {__AI_SIMULATION_ENABLED__ && spectatorMode && !currentRun && (
+            <div className="max-h-[30%] shrink-0 overflow-auto px-4">
+              {storageError && <p role="alert">Local simulation storage is unavailable.</p>}
+              {saved.filter(({ run }) => run.owner === owner).map(({ run, completed }) => (
+                <div key={run.id} className="mx-auto flex max-w-3xl items-center gap-2 py-2">
+                  <span className="min-w-0 flex-1 truncate text-sm">
+                    {completed}/{run.games} · {run.decks.map((deck) => deck.name).join(" vs ")}
+                  </span>
+                  <Button variant="primary" size="sm" onClick={() => openSimulation(run)}>
+                    {completed === run.games ? "View results" : "Resume"}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void discard(run)}>Delete</Button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="min-h-0 flex-1">
+            <OfflinePlaySetup
+              key={location.key}
+              singlePlayerSetup={singlePlayerSetup}
+              leadingControl={modeToggle}
+              preSelectedDeckId={preSelectedDeckId}
+              preSelectedHubDeckId={preSelectedHubDeckId}
+              preSelectedDeck={preSelectedDeck}
+              spectator={spectatorMode}
+              onStart={(playerDeck, opponentDecks, formatId, commanderName, setup) =>
+                startGame(
+                  gamePurpose,
+                  playerDeck,
+                  formatId,
+                  commanderName,
+                  opponentDecks,
+                  setup?.engine ?? resolveOfflineEngine(),
+                  undefined,
+                  setup,
+                  spectatorMode,
+                )
+              }
+              onSimulate={
+                __AI_SIMULATION_ENABLED__ && spectatorMode
+                  ? (decks, formatId, games) => {
+                      const selectedFormat = formatId || decks[0]?.format || "standard";
+                      openSimulation({
+                        id: crypto.randomUUID(),
+                        seedBase: Math.floor(Date.now() / 1000),
+                        owner,
+                        decks,
+                        games,
+                        startingLife: getFormat(selectedFormat)?.deckRules.startingLife ?? 20,
+                      });
+                      return Promise.resolve(true);
+                    }
+                  : undefined
+              }
+            />
+          </div>
+          {__AI_SIMULATION_ENABLED__ && currentRun && (
             <AiSimulationPanel
-              decks={simulationRequest.decks}
-              games={simulationRequest.games}
-              startingLife={simulationRequest.startingLife}
-              onClose={() => setSimulationRequest(null)}
+              run={currentRun}
+              onClose={(complete) => {
+                if (complete) void discard(currentRun);
+                setSimulationRequest(null);
+              }}
             />
           )}
-        </>
+        </div>
       )}
     </OfflinePlayShell>
   );

@@ -14,15 +14,16 @@ import { Button } from "@/components/ui/button";
 import { ScryfallImg } from "@/components/ScryfallImg";
 import type { Deck, DeckCard } from "@/protocol/deck";
 import type {
+  SimulationStatus,
   AiSimulationSummary,
   AiSimulationWorkerMessage,
 } from "@/game/aiSimulation.types";
 
+import type { SimulationRun } from "@/game/aiSimulationStorage";
+
 export interface AiSimulationPanelProps {
-  decks: Deck[];
-  games: number;
-  startingLife: number;
-  onClose: () => void;
+  run: SimulationRun;
+  onClose: (complete: boolean) => void;
 }
 
 type StatTone = "default" | "green" | "amber" | "blue";
@@ -87,11 +88,11 @@ function resolveUsedCards(deck: Deck | undefined, uses: Record<string, number>) 
 }
 
 export function AiSimulationPanel({
-  decks,
-  games,
-  startingLife,
+  run,
   onClose,
 }: AiSimulationPanelProps) {
+  const { decks, games, startingLife } = run;
+  const [status, setStatus] = useState<SimulationStatus | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const [completed, setCompleted] = useState(0);
   const [total, setTotal] = useState(games);
@@ -105,6 +106,7 @@ export function AiSimulationPanel({
   // to avoid doubling the WASM engine's memory footprint.
   const parallelGamesRef = useRef(
     typeof window !== "undefined" &&
+      ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) > 4 &&
       window.matchMedia("(min-width: 768px) and (pointer: fine)").matches
       ? 2
       : 1,
@@ -137,14 +139,19 @@ export function AiSimulationPanel({
       return;
     }
     workerRef.current = worker;
+    const visibility = () => worker.postMessage({ type: "visibility", hidden: document.hidden });
+    document.addEventListener("visibilitychange", visibility);
     const stopWorker = () => {
+      document.removeEventListener("visibilitychange", visibility);
       worker.terminate();
       if (workerRef.current === worker) workerRef.current = null;
     };
     worker.onmessage = (event: MessageEvent<AiSimulationWorkerMessage>) => {
       const message = event.data;
-      if (message.type !== "ready" && message.type !== "progress") stopWorker();
+      if (message.type === "ready" || message.type === "progress") setStatus(message);
+      else stopWorker();
       if (message.type === "ready") {
+        setCompleted(message.completed);
         setInitializing(false);
       } else if (message.type === "progress") {
         setInitializing(false);
@@ -180,10 +187,8 @@ export function AiSimulationPanel({
     try {
       worker.postMessage({
         type: "start",
-        decks,
-        games,
-        startingLife,
-        seedBase: Math.floor(Date.now() / 1000),
+        run,
+        hidden: document.hidden,
         parallelGames: parallelGamesRef.current,
       });
     } catch (cause) {
@@ -192,7 +197,7 @@ export function AiSimulationPanel({
       stopWorker();
     }
     return stopWorker;
-  }, [decks, games, startingLife, attempt]);
+  }, [decks, run, attempt]);
 
   function cancel(): void {
     setCancelRequested(true);
@@ -204,6 +209,7 @@ export function AiSimulationPanel({
   }
 
   function retry(): void {
+    setStatus(null);
     setSummary(null);
     setError(null);
     setCompleted(0);
@@ -215,6 +221,7 @@ export function AiSimulationPanel({
   }
 
   const running = !summary && !error;
+  const close = () => onClose(summary?.completedGames === games);
   const progress = total ? Math.min(100, Math.round((completed / total) * 100)) : 0;
 
   return (
@@ -236,10 +243,10 @@ export function AiSimulationPanel({
               </h2>
             </div>
             <p className="mt-1 text-ui-meta text-muted-foreground sm:pl-10">
-              {games} games · {decks.length} decks · {startingLife} starting life · {parallelGamesRef.current === 2 ? "2 at a time" : "1 at a time"}
+              {games} games · {decks.length} decks · {startingLife} starting life · {status?.parallel ?? parallelGamesRef.current} at a time
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={onClose} className="min-h-10 shrink-0">
+          <Button variant="outline" size="sm" onClick={close} className="min-h-10 shrink-0">
             Close
           </Button>
         </header>
@@ -249,7 +256,7 @@ export function AiSimulationPanel({
             <div className="flex items-center justify-between gap-3 text-ui-label">
               <div className="flex items-center gap-2 font-semibold">
                 <Activity className="h-4 w-4 text-primary" />
-                <span>{error ? "Simulation unavailable" : summary ? "Simulation completed" : cancelRequested ? "Cancelling simulation…" : initializing ? "Loading game engine…" : "Running simulation"}</span>
+                <span>{error ? "Simulation unavailable" : summary ? cancelRequested ? "Simulation stopped" : "Simulation completed" : cancelRequested ? "Cancelling simulation…" : initializing ? "Loading game engine…" : "Running simulation"}</span>
               </div>
               <span className="shrink-0 font-semibold tabular-nums">{completed} / {total}</span>
             </div>
@@ -269,6 +276,18 @@ export function AiSimulationPanel({
               <p className="text-ui-meta text-muted-foreground">
                 {lastGame || (error ? "Check the error below." : running ? initializing ? "Starting WebAssembly worker…" : "Preparing the first game…" : "Results are ready")}
               </p>
+              {status && (
+                <p className="text-ui-meta text-muted-foreground">
+                  Manabot WASM · {(status.botBytes / 1048576).toFixed(1)} MiB
+                  {" "} (started at {(status.baseline / 1048576).toFixed(1)} MiB)
+                </p>
+              )}
+              {status && !status.persistent && (
+                <p role="alert">Local saving failed. New results may be lost when you close this window.</p>
+              )}
+              {status?.persistent && completed < total && (
+                <p className="text-ui-meta text-muted-foreground">Saved locally. Resume in AI Lab after closing.</p>
+              )}
               {error && (
                 <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
                   <p className="min-w-0 flex-1 break-words text-sm font-medium text-destructive">{error}</p>
@@ -643,7 +662,7 @@ export function AiSimulationPanel({
               Cancel simulation
             </Button>
           )}
-          <Button variant="primary" onClick={onClose} disabled={running && !cancelRequested} className="min-h-11 flex-1 sm:flex-none">
+          <Button variant="primary" onClick={close} disabled={running && !cancelRequested} className="min-h-11 flex-1 sm:flex-none">
             {running ? "Running…" : "Close"}
           </Button>
         </footer>
