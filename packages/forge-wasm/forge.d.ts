@@ -89,6 +89,7 @@ export interface ForgeStartMultiplayerGameOptions {
    * prompts take separately in `forge:decision`.
    */
   botSeats?: number[];
+  releaseAfterGame?: boolean;
   commanderNames?: Array<string | null>;
   startingLife?: number;
   /** Pins the shuffle. Omitted, the engine seeds from the clock. */

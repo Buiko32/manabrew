@@ -178,8 +178,9 @@ function runGame(request, args) {
     request.replaySnapshot = args.replaySnapshot;
   }
   const result = self.__forgeStartGame(JSON.stringify(request));
-  const error = result && JSON.parse(String(result)).error;
-  if (error) throw new Error(error);
+  const response = result && JSON.parse(String(result));
+  if (response?.error) throw new Error(response.error);
+  return response?.sessionReleased === true;
 }
 
 function boot() {
@@ -435,9 +436,10 @@ async function startMultiplayerGame(requestId, args) {
   );
 
   try {
-    runGame(request, args);
+    if (args.releaseAfterGame && !args.journalRewind) request.releaseAfterGame = true;
+    const released = runGame(request, args);
     gameRunning = false;
-    postEvent("game:over", {});
+    postEvent("game:over", released ? { sessionReleased: true } : {});
   } catch (e) {
     gameRunning = false;
     postEvent("game:forced_end", {
