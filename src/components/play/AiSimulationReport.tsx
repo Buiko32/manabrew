@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ScryfallImg } from "@/components/ScryfallImg";
+import { AiSimulationGameLog } from "./AiSimulationGameLog";
 import { Button } from "@/components/ui/button";
 import type { Deck } from "@/protocol/deck";
 import type { AiSimulationSummary } from "@/game/aiSimulation.types";
@@ -27,11 +28,15 @@ function RecordCell({ wins, games }: { wins: number; games: number }) {
   );
 }
 
-function Comparison({ summary }: { summary: AiSimulationSummary }) {
+function Comparison({ summary, decks }: { summary: AiSimulationSummary; decks: Deck[] }) {
   const [index, setIndex] = useState(0);
   const deck = summary.decks[index];
   const [expanded, setExpanded] = useState(false);
   const cards = deck.cardPerformance;
+  const source = decks[deck.deckIndex];
+  const images = new Map([...source.cards, ...(source.commanders ?? [])].map(({ identity, uris }) =>
+    [identity.id || identity.name, uris?.art_crop || uris?.small || uris?.normal] as const,
+  ));
   const row = "grid grid-cols-[minmax(0,1fr)_4.5rem_4.5rem] items-center gap-2 py-2 sm:grid-cols-[minmax(0,1fr)_7rem_7rem]";
   return (
     <section className="space-y-3">
@@ -70,7 +75,18 @@ function Comparison({ summary }: { summary: AiSimulationSummary }) {
         </div>
         {(expanded ? cards : cards.slice(0, 5)).map((card) => (
           <div className={row} key={card.cardId}>
-            <span className="break-words font-medium">{card.name}</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {images.get(card.cardId) && (
+                <ScryfallImg
+                  src={images.get(card.cardId)}
+                  alt=""
+                  loading="lazy"
+                  className="h-10 w-14 rounded-md object-cover object-[50%_30%] sm:h-12 sm:w-16"
+                  onError={(event) => { event.currentTarget.hidden = true; }}
+                />
+              )}
+              <span className="min-w-0 flex-[1_1_6rem] break-words font-medium">{card.name}</span>
+            </div>
             <RecordCell wins={card.wins} games={card.gamesPlayed} />
             <RecordCell wins={deck.wins - card.wins} games={deck.decidedGames - card.gamesPlayed} />
           </div>
@@ -87,43 +103,6 @@ function Comparison({ summary }: { summary: AiSimulationSummary }) {
         A winning position can make a spell easier to cast, so these numbers alone cannot tell you what to cut.
       </p>
     </section>
-  );
-}
-
-const outcomes: Record<string, string> = {
-  stalled: "No progress",
-  timeout: "Time limit",
-  engine_error: "Engine error",
-  invalid_prompt_id: "Invalid move request",
-  "game:forced_end": "Forced end",
-  "game:over": "No winner",
-};
-
-function GameLog({ summary }: { summary: AiSimulationSummary }) {
-  const [onlyMissing, setOnlyMissing] = useState(false);
-  return (
-    <details className="border-t pt-4">
-      <summary className="cursor-pointer font-semibold">Game log ({summary.completedGames})</summary>
-      {summary.nonResults > 0 && (
-        <label className="flex min-h-11 items-center gap-2 text-ui-label">
-          <input type="checkbox" checked={onlyMissing} onChange={(event) => setOnlyMissing(event.target.checked)} />
-          Only games without a winner ({summary.nonResults})
-        </label>
-      )}
-      <ol className="mt-2 divide-y text-ui-label tabular-nums">
-        {summary.results.filter((game) => !onlyMissing || game.winnerDeckIndex === null).map((game) => (
-          <li key={game.game} className="flex items-center gap-3 py-2">
-            <span className="w-10 shrink-0 text-muted-foreground">#{game.game}</span>
-            <span className="min-w-0 flex-1 break-words">
-              {game.winnerDeckIndex === null
-                ? outcomes[game.outcome] ?? "No winner"
-                : summary.decks[game.winnerDeckIndex].name + " won"}
-            </span>
-            <span>{game.turns} turns</span>
-          </li>
-        ))}
-      </ol>
-    </details>
   );
 }
 
@@ -181,8 +160,8 @@ export function AiSimulationReport({ decks, wins, completed, summary }: {
           </p>
         )}
       </section>
-      {summary && decided > 0 && <Comparison summary={summary} />}
-      {summary && completed > 0 && <GameLog summary={summary} />}
+      {summary && decided > 0 && <Comparison summary={summary} decks={decks} />}
+      {summary && completed > 0 && <AiSimulationGameLog summary={summary} />}
     </div>
   );
 }

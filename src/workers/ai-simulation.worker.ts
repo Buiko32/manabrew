@@ -33,6 +33,8 @@ interface GameOutcome {
 
 interface GameViewSnapshot {
   turn?: number;
+  gameOver?: boolean;
+  players?: { id: string; life: number }[];
   winnerId?: string | null;
 }
 
@@ -220,8 +222,8 @@ function aggregate(
       };
     }),
     seatWins,
-    results: results.map(({ game, winnerDeckIndex, outcome, turns, durationMs }) => ({
-      game, winnerDeckIndex, outcome, turns, durationMs,
+    results: results.map(({ game, winnerDeckIndex, outcome, turns, durationMs, finalLifeByDeck }) => ({
+      game, winnerDeckIndex, outcome, turns, durationMs, finalLifeByDeck,
     })),
   };
 }
@@ -263,7 +265,8 @@ async function playOneGame(
   const bots: WasmManabot[] = [];
   const seatStats = orderedDecks.map(() => blankSeatStats());
   const latencySamples: number[] = [];
-  const finalView: GameViewSnapshot = {};
+  const finalView: Pick<GameViewSnapshot, "winnerId"> = {};
+  let finalLifeByDeck: (number | null)[] | undefined;
   let turns = 0;
   const startedAt = performance.now();
   let resolveOutcome!: (outcome: GameOutcome) => void;
@@ -292,6 +295,13 @@ async function playOneGame(
         const view = (state as unknown as { gameView?: GameViewSnapshot }).gameView;
         if (view) {
           finalView.winnerId = view.winnerId;
+          if (view.gameOver && view.players) {
+            finalLifeByDeck = decks.map((_, deckIndex) => {
+              const seatId = "player-" + deckOrder.indexOf(deckIndex);
+              const life = view.players?.find((player) => player.id === seatId)?.life;
+              return typeof life === "number" && Number.isFinite(life) ? life : null;
+            });
+          }
           if ((view.turn ?? 0) > turns) turnStarted = lastActivity;
           turns = Math.max(turns, view.turn ?? 0);
         }
@@ -421,6 +431,7 @@ async function playOneGame(
       game: gameNumber,
       seed,
       outcome: outcome.reason,
+      finalLifeByDeck: outcome.reason === "game:over" ? finalLifeByDeck : undefined,
       winnerSeat: validWinner ? winnerSeat : null,
       winnerDeckIndex: validWinner ? deckOrder[winnerSeat] ?? null : null,
       turns,

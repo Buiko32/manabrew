@@ -20,6 +20,7 @@ export interface AiSimulationGameResult {
   seed: number;
   outcome: string;
   winnerSeat: number | null;
+  finalLifeByDeck?: (number | null)[];
   winnerDeckIndex: number | null;
   turns: number;
   durationMs: number;
@@ -75,7 +76,7 @@ export interface AiSimulationSummary {
   responseLatencyP99: number;
   decks: AiSimulationDeckSummary[];
   seatWins: Array<{ seat: number; wins: number; games: number }>;
-  results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs">[];
+  results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs" | "finalLifeByDeck">[];
 }
 
 export interface SimulationStatus {
