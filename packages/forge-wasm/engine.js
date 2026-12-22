@@ -73,8 +73,9 @@ export class ForgeEngine {
         }
         if (["game:over", "game:forced_end"].includes(message.event)) {
           this.dropDirectiveLanes();
-          if (message.event === "game:forced_end") {
+          if (message.event === "game:forced_end" || message.payload?.sessionReleased) {
             for (const seat of this.seats.values()) seat.cancelled = true;
+            if (message.payload?.sessionReleased) this.seats.clear();
           }
           for (const pending of this.pending.values())
             pending.reject(new Error("Forge game ended."));

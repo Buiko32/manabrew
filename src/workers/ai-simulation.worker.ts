@@ -1,6 +1,6 @@
 import init, { WasmManabot } from "../wasm/wasm";
 import { restoreRun, saveGame, type SavedGame, type SimulationRun } from "../game/aiSimulationStorage";
-import { ForgeEngine } from "@forge-wasm/forge.js";
+import { ForgeEngine, type ForgeEngineOptions } from "@forge-wasm/forge.js";
 import { runJobsConcurrently } from "../game/aiSimulationBatch";
 import {
   classifyCardPlayLabel,
@@ -33,6 +33,8 @@ interface GameOutcome {
 
 interface GameViewSnapshot {
   turn?: number;
+  gameOver?: boolean;
+  players?: { id: string; life: number }[];
   winnerId?: string | null;
 }
 
@@ -87,6 +89,8 @@ function aggregate(
     games: 0,
     wins: 0,
     decidedGames: 0,
+    mulliganGames: 0,
+    mulliganWins: 0,
     prompts: 0,
     casts: 0,
     landPlays: 0,
@@ -150,7 +154,12 @@ function aggregate(
       decidedGames += 1;
       for (const seat of result.seats) {
         const total = deckTotals[seat.deckIndex];
-        if (total) total.decidedGames += 1;
+        if (!total) continue;
+        total.decidedGames += 1;
+        if (seat.stats.mulligans > 0) {
+          total.mulliganGames++;
+          if (seat.deckIndex === result.winnerDeckIndex) total.mulliganWins++;
+        }
       }
       const winner = deckTotals[result.winnerDeckIndex];
       if (winner) winner.wins += 1;
@@ -191,6 +200,8 @@ function aggregate(
         wins: total.wins,
         winRate: total.games ? Number(((total.wins / total.games) * 100).toFixed(1)) : 0,
         decidedGames: total.decidedGames,
+        mulliganGames: total.mulliganGames,
+        mulliganWins: total.mulliganWins,
         decidedWinRate: total.decidedGames
           ? Number(((total.wins / total.decidedGames) * 100).toFixed(1))
           : 0,
@@ -211,8 +222,8 @@ function aggregate(
       };
     }),
     seatWins,
-    results: results.map(({ game, winnerDeckIndex, outcome, turns, durationMs }) => ({
-      game, winnerDeckIndex, outcome, turns, durationMs,
+    results: results.map(({ game, winnerDeckIndex, outcome, turns, durationMs, finalLifeByDeck }) => ({
+      game, winnerDeckIndex, outcome, turns, durationMs, finalLifeByDeck,
     })),
   };
 }
@@ -226,6 +237,18 @@ function seatIndex(playerSlot?: string): number {
 let cancelRequested = false;
 let running = false;
 const cancelActiveGames = new Set<() => void>();
+const idleEngines: { engine: ForgeEngine; options: ForgeEngineOptions }[] = [];
+
+function trimEngines(limit: number) {
+  while (idleEngines.length && idleEngines.length + cancelActiveGames.size > limit) {
+    idleEngines.pop()!.engine.dispose();
+  }
+}
+
+function createEngine() {
+  const options: ForgeEngineOptions = {};
+  return { engine: new ForgeEngine(options), options };
+}
 
 function post(message: AiSimulationWorkerMessage): void {
   self.postMessage(message);
@@ -242,7 +265,8 @@ async function playOneGame(
   const bots: WasmManabot[] = [];
   const seatStats = orderedDecks.map(() => blankSeatStats());
   const latencySamples: number[] = [];
-  const finalView = { current: null as GameViewSnapshot | null };
+  const finalView: Pick<GameViewSnapshot, "winnerId"> = {};
+  let finalLifeByDeck: (number | null)[] | undefined;
   let turns = 0;
   const startedAt = performance.now();
   let resolveOutcome!: (outcome: GameOutcome) => void;
@@ -258,7 +282,10 @@ async function playOneGame(
 
   let lastActivity = startedAt;
   let turnStarted = startedAt;
-  const engine = new ForgeEngine({
+  const slot = idleEngines.pop() ?? createEngine();
+  const { engine, options } = slot;
+  let released = false;
+  Object.assign(options, {
     onState: (state: StateUpdate, playerSlot?: string) => {
       lastActivity = performance.now();
       const index = seatIndex(playerSlot);
@@ -267,7 +294,14 @@ async function playOneGame(
       if (index === 0) {
         const view = (state as unknown as { gameView?: GameViewSnapshot }).gameView;
         if (view) {
-          finalView.current = view;
+          finalView.winnerId = view.winnerId;
+          if (view.gameOver && view.players) {
+            finalLifeByDeck = decks.map((_, deckIndex) => {
+              const seatId = "player-" + deckOrder.indexOf(deckIndex);
+              const life = view.players?.find((player) => player.id === seatId)?.life;
+              return typeof life === "number" && Number.isFinite(life) ? life : null;
+            });
+          }
           if ((view.turn ?? 0) > turns) turnStarted = lastActivity;
           turns = Math.max(turns, view.turn ?? 0);
         }
@@ -339,7 +373,9 @@ async function playOneGame(
       }
       engine.respond(promptId, parsed as unknown as PromptOutput, playerSlot);
     },
-    onEvent: (event: string, _payload: unknown) => {
+    onEvent: (event: string, payload: unknown) => {
+      released = event === "game:over" &&
+        (payload as { sessionReleased?: boolean } | null)?.sessionReleased === true;
       if (event === "game:over" || event === "game:forced_end") {
         finish({ reason: event });
       }
@@ -373,7 +409,8 @@ async function playOneGame(
           (deck) => deck.commanders?.[0]?.identity?.name ?? null,
         ),
         enginePlayerIndex: 0,
-        botSeats: orderedDecks.map((_, index) => index).filter((index) => index !== 0),
+        botSeats: orderedDecks.map((_, index) => index),
+        releaseAfterGame: true,
         startingLife,
         seed,
         snapshotRecording: false,
@@ -383,7 +420,7 @@ async function playOneGame(
     }
     const outcome = await ended;
     if (outcome.reason === "startup_error") throw new Error(outcome.message);
-    const winnerId = finalView.current?.winnerId ?? null;
+    const winnerId = finalView.winnerId ?? null;
     const winnerSeat = winnerId?.startsWith("player-")
       ? Number(winnerId.slice("player-".length))
       : null;
@@ -394,6 +431,7 @@ async function playOneGame(
       game: gameNumber,
       seed,
       outcome: outcome.reason,
+      finalLifeByDeck: outcome.reason === "game:over" ? finalLifeByDeck : undefined,
       winnerSeat: validWinner ? winnerSeat : null,
       winnerDeckIndex: validWinner ? deckOrder[winnerSeat] ?? null : null,
       turns,
@@ -407,7 +445,10 @@ async function playOneGame(
   } finally {
     clearTimeout(timeout);
     cancelActiveGames.delete(abort);
-    engine.dispose();
+    options.onState = options.onPrompt = options.onEvent = options.onError = undefined;
+    // Older Web Images retain sessions. Only reuse after the adapter confirms cleanup.
+    if (released && !cancelRequested) idleEngines.push(slot);
+    else engine.dispose();
     for (const bot of bots) bot.free();
   }
 }
@@ -423,8 +464,10 @@ async function runSimulation(request: StartRequest): Promise<void> {
     const games = Math.max(1, Math.min(250, Math.floor(run.games)));
     const results: AiSimulationGameResult[] = [];
     const latencyCounts = new Map<number, number>();
+    const wins = run.decks.map(() => 0);
     function include({ result, latencies }: SavedGame) {
       results.push(result);
+      if (result.winnerDeckIndex !== null) wins[result.winnerDeckIndex]++;
       for (const [ms, count] of latencies) {
         latencyCounts.set(ms, (latencyCounts.get(ms) ?? 0) + count);
       }
@@ -436,7 +479,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
       persistent = false;
     }
     const done = new Set(results.map((result) => result.game));
-    const pending = Array.from({ length: games }, (_, i) => i).filter((i) => !done.has(i + 1));
+    let pending = Array.from({ length: games }, (_, i) => i).filter((i) => !done.has(i + 1));
     if (!pending.length) {
       results.sort((a, b) => a.game - b.game);
       post({ type: "complete", summary: aggregate(run.decks, games, results, latencyCounts) });
@@ -449,10 +492,10 @@ async function runSimulation(request: StartRequest): Promise<void> {
       const bytes = memory.buffer.byteLength;
       if (bytes >= 256 * 1024 ** 2 || bytes - baseline >= 64 * 1024 ** 2) constrained = true;
       const parallel = request.parallelGames === 2 && !hidden && !constrained ? 2 : 1;
-      return { parallel, persistent, botBytes: bytes, baseline };
+      return { wins, parallel, persistent, botBytes: bytes, baseline };
     }
     post({ type: "ready", completed: results.length, ...status() });
-    await runJobsConcurrently(
+    const playPending = () => runJobsConcurrently(
       pending.length,
       () => status().parallel,
       () => cancelRequested,
@@ -464,6 +507,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
       },
       async (result) => {
         if (result.outcome === "cancelled") return;
+        done.add(result.game);
         if (result.outcome === "stalled" || result.outcome === "timeout") constrained = true;
         const latencies = new Map<number, number>();
         for (const sample of result.responseLatencies) {
@@ -481,6 +525,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
           }
         }
         include(gameData);
+        trimEngines(status().parallel);
         const { game, winnerDeckIndex, outcome } = result;
         post({
           type: "progress",
@@ -491,6 +536,11 @@ async function runSimulation(request: StartRequest): Promise<void> {
         });
       },
     );
+    do {
+      await playPending();
+      // Hiding the tab can interrupt the second game. Replay only missing seeds.
+      pending = pending.filter((index) => !done.has(index + 1));
+    } while (pending.length && !cancelRequested);
     // Concurrent games finish out of order. Keep the game log chronological,
     // with the original seed and seat rotation for every numbered game.
     results.sort((a, b) => a.game - b.game);
@@ -506,6 +556,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
       message: error instanceof Error ? error.message : String(error),
     });
   } finally {
+    trimEngines(0);
     running = false;
   }
 }
@@ -513,6 +564,10 @@ async function runSimulation(request: StartRequest): Promise<void> {
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   if (event.data.type === "visibility") {
     hidden = event.data.hidden;
+    if (hidden) {
+      trimEngines(1);
+      for (const stop of [...cancelActiveGames].slice(1)) stop();
+    }
     return;
   }
   if (event.data.type === "cancel") {

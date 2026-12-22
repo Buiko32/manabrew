@@ -128,6 +128,14 @@ public final class WasmMain {
                         ? "[wasm] game over, publishing the final board"
                         : "[wasm] engine crashed, publishing the final board");
                 transport.publishGameOver(engineError);
+                if (start.has("releaseAfterGame") && start.get("releaseAfterGame").getAsBoolean()) {
+                    try {
+                        adapter.endGame(gameId);
+                    } finally {
+                        ManaBrewInteractiveSession.setBridge(null);
+                    }
+                    return org.graalvm.webimage.api.JSString.of("{\"sessionReleased\":true}");
+                }
                 return org.graalvm.webimage.api.JSString.of(result);
             } catch (RuntimeException error) {
                 error.printStackTrace(System.err);

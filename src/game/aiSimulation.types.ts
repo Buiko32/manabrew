@@ -20,6 +20,7 @@ export interface AiSimulationGameResult {
   seed: number;
   outcome: string;
   winnerSeat: number | null;
+  finalLifeByDeck?: (number | null)[];
   winnerDeckIndex: number | null;
   turns: number;
   durationMs: number;
@@ -49,6 +50,8 @@ export interface AiSimulationDeckSummary {
   winRate: number;
   decidedGames: number;
   decidedWinRate: number;
+  mulliganGames: number;
+  mulliganWins: number;
   cardPerformance: AiSimulationCardPerformance[];
   average: Omit<
     AiSimulationSeatStats,
@@ -73,10 +76,11 @@ export interface AiSimulationSummary {
   responseLatencyP99: number;
   decks: AiSimulationDeckSummary[];
   seatWins: Array<{ seat: number; wins: number; games: number }>;
-  results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs">[];
+  results: Pick<AiSimulationGameResult, "game" | "winnerDeckIndex" | "outcome" | "turns" | "durationMs" | "finalLifeByDeck">[];
 }
 
 export interface SimulationStatus {
+  wins: number[];
   parallel: number;
   persistent: boolean;
   botBytes: number;
