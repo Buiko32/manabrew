@@ -45,10 +45,12 @@ export default function Play() {
   const owner = useAuthStore((state) => state.account?.id ?? "guest");
   const [simulationRequest, setSimulationRequest] = useState<SimulationRun | null>(null);
   const [saved, setSaved] = useState<Awaited<ReturnType<typeof listRuns>>>([]);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
   const currentRun = simulationRequest?.owner === owner ? simulationRequest : null;
 
   function openSimulation(run: SimulationRun) {
+    setConfirmDelete(null);
     setSaved([]);
     setSimulationRequest(run);
   }
@@ -59,7 +61,7 @@ export default function Play() {
     let active = true;
     void listRuns(owner).then((runs) => {
       if (active) {
-        setSaved(runs);
+        setSaved(runs.sort((a, b) => b.run.seedBase - a.run.seedBase));
         setStorageError(false);
       }
     }).catch(() => {
@@ -359,14 +361,29 @@ export default function Play() {
             <div className="max-h-[30%] shrink-0 overflow-auto px-4">
               {storageError && <p role="alert">Local simulation storage is unavailable.</p>}
               {saved.filter(({ run }) => run.owner === owner).map(({ run, completed }) => (
-                <div key={run.id} className="mx-auto flex max-w-3xl items-center gap-2 py-2">
-                  <span className="min-w-0 flex-1 truncate text-sm">
-                    {completed}/{run.games} · {run.decks.map((deck) => deck.name).join(" vs ")}
-                  </span>
-                  <Button variant="primary" size="sm" onClick={() => openSimulation(run)}>
-                    {completed === run.games ? "View results" : "Resume"}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => void discard(run)}>Delete</Button>
+                <div key={run.id} className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 border-b py-3">
+                  <div className="min-w-0 flex-[1_1_13rem]">
+                    <p className="break-words text-ui-label font-semibold">
+                      {run.decks.map((deck) => deck.name).join(" vs ")}
+                    </p>
+                    <p className="text-ui-meta text-muted-foreground">
+                      {completed === run.games ? "Saved report" : "In progress"} · {completed}/{run.games} games
+                      {" · "}{new Date(run.seedBase * 1000).toLocaleString()}
+                    </p>
+                  </div>
+                  {confirmDelete === run.id ? (
+                    <>
+                      <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+                      <Button variant="destructive" size="sm" onClick={() => void discard(run)}>Confirm delete</Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button variant="outline" size="sm" onClick={() => openSimulation(run)}>
+                        {completed === run.games ? "View results" : "Resume"}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(run.id)}>Delete</Button>
+                    </>
+                  )}
                 </div>
               ))}
             </div>

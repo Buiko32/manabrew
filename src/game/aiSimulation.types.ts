@@ -49,6 +49,8 @@ export interface AiSimulationDeckSummary {
   winRate: number;
   decidedGames: number;
   decidedWinRate: number;
+  mulliganGames: number;
+  mulliganWins: number;
   cardPerformance: AiSimulationCardPerformance[];
   average: Omit<
     AiSimulationSeatStats,
@@ -77,6 +79,7 @@ export interface AiSimulationSummary {
 }
 
 export interface SimulationStatus {
+  wins: number[];
   parallel: number;
   persistent: boolean;
   botBytes: number;

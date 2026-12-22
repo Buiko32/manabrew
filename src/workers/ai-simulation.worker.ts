@@ -87,6 +87,8 @@ function aggregate(
     games: 0,
     wins: 0,
     decidedGames: 0,
+    mulliganGames: 0,
+    mulliganWins: 0,
     prompts: 0,
     casts: 0,
     landPlays: 0,
@@ -150,7 +152,12 @@ function aggregate(
       decidedGames += 1;
       for (const seat of result.seats) {
         const total = deckTotals[seat.deckIndex];
-        if (total) total.decidedGames += 1;
+        if (!total) continue;
+        total.decidedGames += 1;
+        if (seat.stats.mulligans > 0) {
+          total.mulliganGames++;
+          if (seat.deckIndex === result.winnerDeckIndex) total.mulliganWins++;
+        }
       }
       const winner = deckTotals[result.winnerDeckIndex];
       if (winner) winner.wins += 1;
@@ -191,6 +198,8 @@ function aggregate(
         wins: total.wins,
         winRate: total.games ? Number(((total.wins / total.games) * 100).toFixed(1)) : 0,
         decidedGames: total.decidedGames,
+        mulliganGames: total.mulliganGames,
+        mulliganWins: total.mulliganWins,
         decidedWinRate: total.decidedGames
           ? Number(((total.wins / total.decidedGames) * 100).toFixed(1))
           : 0,
@@ -423,8 +432,10 @@ async function runSimulation(request: StartRequest): Promise<void> {
     const games = Math.max(1, Math.min(250, Math.floor(run.games)));
     const results: AiSimulationGameResult[] = [];
     const latencyCounts = new Map<number, number>();
+    const wins = run.decks.map(() => 0);
     function include({ result, latencies }: SavedGame) {
       results.push(result);
+      if (result.winnerDeckIndex !== null) wins[result.winnerDeckIndex]++;
       for (const [ms, count] of latencies) {
         latencyCounts.set(ms, (latencyCounts.get(ms) ?? 0) + count);
       }
@@ -449,7 +460,7 @@ async function runSimulation(request: StartRequest): Promise<void> {
       const bytes = memory.buffer.byteLength;
       if (bytes >= 256 * 1024 ** 2 || bytes - baseline >= 64 * 1024 ** 2) constrained = true;
       const parallel = request.parallelGames === 2 && !hidden && !constrained ? 2 : 1;
-      return { parallel, persistent, botBytes: bytes, baseline };
+      return { wins, parallel, persistent, botBytes: bytes, baseline };
     }
     post({ type: "ready", completed: results.length, ...status() });
     await runJobsConcurrently(

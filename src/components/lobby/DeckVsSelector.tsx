@@ -815,11 +815,13 @@ export function DeckVsSelector({
                 disabled={starting}
                 className="min-h-11 rounded-md border bg-background px-2 text-ui-label"
               >
-                {[1, 3, 5, 10, 25, 50, 100].map((count) => (
-                  <option key={count} value={count}>
-                    {count}
-                  </option>
-                ))}
+                {[...new Set([1, 3, 5, 10, 25, 50, 100, simulationGames, roster.seats.length * 10])]
+                  .sort((a, b) => a - b)
+                  .map((count) => (
+                    <option key={count} value={count}>
+                      {count}
+                    </option>
+                  ))}
               </select>
               <Button
                 variant="outline"
@@ -843,6 +845,15 @@ export function DeckVsSelector({
             {starting ? <Loader2 className="size-5 animate-spin" /> : <Swords className="size-5" />}
             {starting ? `Starting\u2026` : spectator ? `Watch AI game` : `Fight!`}
           </Button>
+          {spectator && onSimulate && isReady && (
+            <p className="w-full text-ui-meta text-muted-foreground sm:text-right">
+              {simulationGames === 1
+                ? "One game shows a single outcome. Choose more games to compare decks."
+                : simulationGames % roster.seats.length === 0
+                  ? "Each deck gets the same number of games in each seat."
+                  : "Try " + roster.seats.length * 10 + " games for an even seat rotation."}
+            </p>
+          )}
           {spectator && onSimulate && !isReady && (
             <p className="text-ui-meta text-muted-foreground" role="status">
               Select a valid deck for each AI player to enable simulation.
