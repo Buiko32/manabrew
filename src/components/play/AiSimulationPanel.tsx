@@ -154,7 +154,7 @@ export function AiSimulationPanel({
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !running) close(); }}>
       <DialogContent
-        className={`flex max-w-3xl flex-col gap-0 overflow-hidden rounded-xl p-0 ${running ? "[&>button]:hidden" : ""}`}
+        className={`flex max-w-6xl flex-col gap-0 overflow-hidden rounded-xl p-0 ${running ? "[&>button]:hidden" : ""}`}
         onInteractOutside={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => { if (running) event.preventDefault(); }}
       >
@@ -197,7 +197,7 @@ export function AiSimulationPanel({
               {summary && completed > 0 && (
                 <p className="mt-2">
                   Median game time {Math.round(summary.medianDurationMs / 1000)} s ·
-                  Median response {summary.responseLatencyP50} ms · 99th percentile {summary.responseLatencyP99} ms
+                  Median response {summary.responseLatencyP50} ms · 90th percentile {summary.responseLatencyP90} ms · 99th percentile {summary.responseLatencyP99} ms
                 </p>
               )}
             </details>

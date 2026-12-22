@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ScryfallImg } from "@/components/ScryfallImg";
+import { AiSimulationBreakdown } from "./AiSimulationBreakdown";
 import { AiSimulationGameLog } from "./AiSimulationGameLog";
 import { Button } from "@/components/ui/button";
 import type { Deck } from "@/protocol/deck";
@@ -57,7 +58,8 @@ function Comparison({ summary, decks }: { summary: AiSimulationSummary; decks: D
         </select>
       </div>
       <p className="text-ui-label text-muted-foreground">
-        Each group shows win rate and wins per decided game. A dash means no games in that group.
+        Overall win rate · {percent(deck.wins, deck.decidedGames)}. Each group shows wins over decided games.
+        The difference below each spell compares its win rate when cast with the deck average.
       </p>
       <div className="divide-y text-ui-label">
         <div className={row + " text-muted-foreground"}>
@@ -85,7 +87,12 @@ function Comparison({ summary, decks }: { summary: AiSimulationSummary; decks: D
                   onError={(event) => { event.currentTarget.hidden = true; }}
                 />
               )}
-              <span className="min-w-0 flex-[1_1_6rem] break-words font-medium">{card.name}</span>
+              <div className="min-w-0 flex-[1_1_6rem] break-words font-medium">
+                {card.name}
+                <p className="text-ui-meta font-normal tabular-nums text-muted-foreground">
+                  {card.lift > 0 ? "+" : ""}{card.lift} pp vs deck
+                </p>
+              </div>
             </div>
             <RecordCell wins={card.wins} games={card.gamesPlayed} />
             <RecordCell wins={deck.wins - card.wins} games={deck.decidedGames - card.gamesPlayed} />
@@ -118,28 +125,47 @@ export function AiSimulationReport({ decks, wins, completed, summary }: {
   const lead = ranking[0].count - ranking[1].count;
   return (
     <div className="space-y-6">
+      {summary && (
+        <section className="space-y-3">
+          <h3 className="font-semibold">At a glance</h3>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              ["Decided games", decided + " / " + completed],
+              ["Without a winner", summary.nonResults],
+              ["Average turns", summary.averageTurns || "—"],
+              ["Average game time", Math.round(summary.averageDurationMs / 1000) + " s"],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border bg-card p-3">
+                <dt className="text-ui-meta text-muted-foreground">{label}</dt>
+                <dd className="mt-1 text-xl font-bold tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
       <section className="space-y-3">
         <div>
-          <h3 className="break-words text-lg font-semibold">
+          <h3 className="font-semibold">Deck standings</h3>
+          <p className="break-words text-lg font-semibold">
             {!decided ? "No winner yet" : !lead ? "Tied for first" :
               (ranking[0].deck.name || "Deck " + (ranking[0].i + 1)) + " leads by " + lead + (lead === 1 ? " win" : " wins")}
-          </h3>
+          </p>
           <p className="text-ui-label text-muted-foreground">
             {decided} of {completed} games decided
             {completed > decided && " · " + (completed - decided) + " excluded from win rates"}
           </p>
         </div>
-        <div className="divide-y rounded-xl border bg-card px-3 sm:px-5">
+        <div className="grid gap-3 lg:grid-cols-2">
           {ranking.map(({ deck, i, count }) => {
             const cover = deck.commanders?.[0] ?? deck.cards[0];
             return (
-              <div key={i} className="flex items-center gap-3 py-4">
+              <div key={i} className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4">
                 {cover?.uris?.normal && (
-                  <ScryfallImg src={cover.uris.normal} alt="" className="h-16 w-11 shrink-0 rounded-md object-cover" />
+                  <ScryfallImg src={cover.uris.normal} alt="" className="h-20 w-14 shrink-0 sm:h-28 sm:w-20 rounded-md object-cover" />
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-baseline justify-between gap-2 font-semibold">
-                    <span className="break-words">{i + 1} · {deck.name || "Deck"}</span>
+                    <span className="min-w-0 break-words">{i + 1} · {deck.name || "Deck"}</span>
                     <span className="text-xl tabular-nums">{percent(count, decided)}</span>
                   </div>
                   <div aria-hidden className="h-2 overflow-hidden rounded-full bg-muted">
@@ -160,6 +186,7 @@ export function AiSimulationReport({ decks, wins, completed, summary }: {
           </p>
         )}
       </section>
+      {summary && completed > 0 && <AiSimulationBreakdown summary={summary} decks={decks} />}
       {summary && decided > 0 && <Comparison summary={summary} decks={decks} />}
       {summary && completed > 0 && <AiSimulationGameLog summary={summary} />}
     </div>
