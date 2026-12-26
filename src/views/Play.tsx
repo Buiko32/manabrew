@@ -240,6 +240,7 @@ export default function Play() {
     const {
       playerOrder,
       playerDecks,
+      externalPlayers,
       isHost,
       startingLife,
       myPlayerSlot,
@@ -287,7 +288,7 @@ export default function Play() {
       const selected = (playerDecks ?? []).find((entry) => entry.username === playerName);
       return selected?.commander_name ?? null;
     });
-    if (decksByPlayer.length !== playerOrder.length) {
+    if (decksByPlayer.length !== playerOrder.length - externalPlayers.length) {
       void recoverFromFailedStart();
       return;
     }
